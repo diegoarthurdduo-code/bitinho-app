@@ -54,6 +54,18 @@ Cada linguagem (HTML e Python) tem 15 capítulos: cinco básicos, cinco intermed
 
 A lógica de conteúdo (`content/*.js`) é dados puros e pode ser reaproveitada em React Native ou Flutter, ou empacotada com Capacitor.
 
+## Versão 1.3.16
+
+A área Praticar agora tem uma aba própria na navegação e abre o editor em tela cheia. Os controles, mensagens, explicações, botões de cópia e download receberam uma hierarquia visual mais forte, com cores da identidade do Bitinho.
+
+## Versão 1.3.15
+
+A leitura dos capítulos ganhou tipografia maior, cartões com destaque por seção e ações com hierarquia visual mais clara.
+
+## Versão 1.3.14
+
+A área Praticar ganhou revisão guiada com sugestão de correção separada do editor. Para usar um modelo de IA, configure `window.BITINHO_IA_ENDPOINT` com um endpoint próprio que aceite `linguagem`, `exercicio`, `objetivo` e `codigo`, e retorne JSON com `explicacao`, `codigoCorrigido` e `passos`. A chave do provedor deve ficar no servidor, nunca no navegador. Sem endpoint, o app usa dicas locais. Os mapas mentais foram removidos e a leitura da Apostila e do editor ficou maior.
+
 ## Versão 1.3.13
 
 A Apostila ganhou uma área Praticar em tela cheia para HTML e Python, com verificação didática, prévia isolada de HTML, cópia e download de código. Python não é executado no navegador.
