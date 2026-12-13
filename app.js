@@ -6,9 +6,13 @@
   var DISC = ((window.BITINHO && window.BITINHO.disciplinas) || []).slice().sort(function (a, b) { return a.ordem - b.ordem; });
   var KEY = 'bitinho-v1';
   var USERS_KEY = 'bitinho-users-v1';
-  var auth = { mode: 'login', user: localStorage.getItem('bitinho-session-v1') || '' };
+  var cloudState = window.BITINHO_CLOUD_STATE || { configured: false, ready: true, client: null, error: '' };
+  var cloudConfigured = !!cloudState.configured;
+  var cloudClient = cloudState.client || null;
+  var localAuthAllowed = location.protocol === 'file:' || ['localhost', '127.0.0.1', '::1', '[::1]'].indexOf(location.hostname) >= 0;
+  var auth = { mode: 'login', user: cloudConfigured || !localAuthAllowed ? '' : (localStorage.getItem('bitinho-session-v1') || ''), storageKey: '', profile: null };
   function users() { try { return JSON.parse(localStorage.getItem(USERS_KEY) || '{}'); } catch (_) { return {}; } }
-  function dataKey() { return KEY + ':' + (auth.user || 'guest'); }
+  function dataKey() { return KEY + ':' + (auth.storageKey || auth.user || 'guest'); }
 
   /* ---------- Índice das lições ---------- */
   var LIC = {};
@@ -45,6 +49,7 @@
       hojeData: hoje(),
       hojeQtd: 0,
       concluidas: { 'html-1': { estrelas: 3 }, 'html-2': { estrelas: 2 } },
+      cloudProfilePending: false,
       skinsBitinho: { classico: true },
       desafiosBitinho: {},
       skinEquipada: 'classico',
@@ -62,6 +67,8 @@
     s.anoEscolar = s.anoEscolar || '';
     s.skinsBitinho = Object.assign({ classico: true }, s.skinsBitinho || {});
     s.desafiosBitinho = s.desafiosBitinho || {};
+    s.cloudProgressPending = Array.isArray(s.cloudProgressPending) ? s.cloudProgressPending.filter(function (id) { return typeof id === 'string'; }) : [];
+    s.cloudProfilePending = !!s.cloudProfilePending;
     s.skinEquipada = s.skinEquipada || 'classico';
     s.config = Object.assign({ tema: 'auto', plataforma: 'ios', lembrete: true, meta: 1 }, s.config || {});
     return s;
@@ -72,9 +79,76 @@
     if (S.hojeData !== hoje()) { S.hojeData = hoje(); S.hojeQtd = 0; }
     if (S.ultimoDia && S.streak > 0 && diasEntre(S.ultimoDia, hoje()) > 2) { S.streak = 0; retorno = true; }
   })();
-  function salvar() { try { localStorage.setItem(dataKey(), JSON.stringify(S)); } catch (e) { /* sem armazenamento */ } }
+  var cloudSyncTimer = 0, cloudSyncAvisado = false, cloudProfileTimer = 0, cloudProfileAvisado = false, cloudProfileSaving = false, cloudProfileRerun = false;
+  function salvar() {
+    try { localStorage.setItem(dataKey(), JSON.stringify(S)); } catch (e) { /* sem armazenamento */ }
+    agendarSyncProgressoCloud();
+    agendarSyncNomePerfil();
+  }
+  function agendarSyncProgressoCloud() {
+    if (!cloudConfigured || !cloudClient || !auth.profile || auth.profile.role !== 'student' || !S.cloudProgressPending.length) return;
+    if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(sincronizarProgressoCloud, 900);
+  }
+  function agendarSyncNomePerfil() {
+    if (!cloudConfigured || !cloudClient || !auth.profile || !S.cloudProfilePending) return;
+    if (cloudProfileTimer) clearTimeout(cloudProfileTimer);
+    cloudProfileTimer = setTimeout(sincronizarNomePerfilCloud, 700);
+  }
+  async function sincronizarNomePerfilCloud() {
+    cloudProfileTimer = 0;
+    if (!navigator.onLine || !cloudClient || !auth.profile || !S.cloudProfilePending) return;
+    if (cloudProfileSaving) { cloudProfileRerun = true; return; }
+    cloudProfileSaving = true;
+    var nomeAtual = String(S.nome || '').trim().slice(0, 60) || 'Aprendiz';
+    try {
+      var resultadoNome = await cloudClient.from('profiles').update({ display_name: nomeAtual }).eq('id', auth.profile.id);
+      if (resultadoNome.error) throw resultadoNome.error;
+      S.cloudProfilePending = (String(S.nome || '').trim().slice(0, 60) || 'Aprendiz') !== nomeAtual;
+      auth.profile.display_name = nomeAtual;
+      cloudProfileAvisado = false;
+      try { localStorage.setItem(dataKey(), JSON.stringify(S)); } catch (e) { /* permanece na memória */ }
+    } catch (_) {
+      if (!cloudProfileAvisado) toast('O nome foi salvo neste aparelho e será sincronizado quando a conexão voltar.');
+      cloudProfileAvisado = true;
+    } finally {
+      cloudProfileSaving = false;
+      if (cloudProfileRerun) { cloudProfileRerun = false; agendarSyncNomePerfil(); }
+    }
+  }
+  async function sincronizarProgressoCloud() {
+    cloudSyncTimer = 0;
+    if (!navigator.onLine || !cloudClient || !auth.profile || auth.profile.role !== 'student') return;
+    var ids = S.cloudProgressPending.slice();
+    var rows = ids.map(function (id) {
+      var item = S.concluidas[id];
+      if (!item || !LIC[id]) return null;
+      return {
+        student_id: auth.profile.id,
+        lesson_id: id,
+        completed: true,
+        stars: Math.max(0, Math.min(3, Number(item.estrelas) || 0)),
+        xp: Math.max(0, Number(item.xp) || 0),
+        updated_at: new Date().toISOString()
+      };
+    }).filter(Boolean);
+    if (!rows.length) return;
+    try {
+      var result = await cloudClient.from('lesson_progress').upsert(rows, { onConflict: 'student_id,lesson_id' });
+      if (result.error) throw result.error;
+      S.cloudProgressPending = S.cloudProgressPending.filter(function (id) { return ids.indexOf(id) < 0; });
+      try { localStorage.setItem(dataKey(), JSON.stringify(S)); } catch (e) { /* permanece na memória */ }
+      cloudSyncAvisado = false;
+    } catch (_) {
+      if (!cloudSyncAvisado) toast('Seu progresso ficou salvo neste aparelho e será sincronizado quando a conexão voltar.');
+      cloudSyncAvisado = true;
+    }
+  }
+  window.addEventListener('online', function () { agendarSyncProgressoCloud(); agendarSyncNomePerfil(); });
 
   var ui = { tab: 'inicio', screen: 'inicio', params: {}, from: null, trilhaSel: {}, lesson: null, result: null };
+  var consentiuEnvioIA = false;
+  var turmaDados = { loading: false, erro: '', classes: [], assignments: [], memberships: [], profiles: [], progress: [], submissions: [] };
   var secaoBitinho = 'acessorios', respostaSkinSel = null, feedbackSkin = null, desafioSkinAtual = 'html', skinErroId = '';
   var fundoInterativo = { canvas: null, ctx: null, pontos: [], ondas: [], ponteiro: { x: -1000, y: -1000 }, largura: 0, altura: 0, escala: 1, quadro: 0, ultimoDesenho: 0, eventosLigados: false, movimentoReduzido: false };
   var reacaoBitinhoTimer = null, reacaoBitinhoLimpeza = null;
@@ -233,9 +307,24 @@
   /* ---------- Progresso ---------- */
   function feita(id) { return !!S.concluidas[id]; }
   function travada(id) { var p = LIC[id].prev; return !!p && !feita(p); }
+  function trilhasDaSerie(d) {
+    if (!S.anoEscolar || S.anoEscolar === '3-medio') return d.trilhas;
+    return d.trilhas.filter(function (t) { return Array.isArray(t.series) && t.series.indexOf(S.anoEscolar) >= 0; });
+  }
+  function disciplinasDaSerie() { return DISC.filter(function (d) { return trilhasDaSerie(d).length > 0; }); }
+  function linguagensDaSerie() {
+    if (S.anoEscolar === '1-medio') return ['html'];
+    if (S.anoEscolar === '2-medio') return ['python'];
+    return ['html', 'python'];
+  }
+  function trilhasEmPreparacao() {
+    if (S.anoEscolar === '1-medio') return [{ nome: 'Pascalzinho', descricao: 'Programação introdutória com Pascal', icone: 'code' }];
+    if (S.anoEscolar === '2-medio') return [{ nome: 'Canva', descricao: 'Design e comunicação visual', icone: 'sparkle' }];
+    return [];
+  }
   function totais(d) {
     var tot = 0, ok = 0;
-    d.trilhas.forEach(function (t) { t._flat.forEach(function (id) { tot++; if (feita(id)) ok++; }); });
+    trilhasDaSerie(d).forEach(function (t) { t._flat.forEach(function (id) { tot++; if (feita(id)) ok++; }); });
     return { tot: tot, ok: ok, pct: tot ? Math.round((ok / tot) * 100) : 0 };
   }
   function estrelasDe(id) { return S.concluidas[id] ? S.concluidas[id].estrelas : 0; }
@@ -245,10 +334,11 @@
     if (S.ultima) {
       d = DISC.find(function (x) { return x.id === S.ultima.disc; });
       t = d && d.trilhas.find(function (x) { return x.id === S.ultima.trilha; });
-      if (t && (id = proximaDaTrilha(t))) return id;
-      if (d) { for (var i = 0; i < d.trilhas.length; i++) { id = proximaDaTrilha(d.trilhas[i]); if (id) return id; } }
+      if (t && trilhasDaSerie(d).indexOf(t) >= 0 && (id = proximaDaTrilha(t))) return id;
+      if (d) { var disponiveis = trilhasDaSerie(d); for (var i = 0; i < disponiveis.length; i++) { id = proximaDaTrilha(disponiveis[i]); if (id) return id; } }
     }
-    for (var a = 0; a < DISC.length; a++) for (var b = 0; b < DISC[a].trilhas.length; b++) { id = proximaDaTrilha(DISC[a].trilhas[b]); if (id) return id; }
+    var disciplinas = disciplinasDaSerie();
+    for (var a = 0; a < disciplinas.length; a++) { var ts = trilhasDaSerie(disciplinas[a]); for (var b = 0; b < ts.length; b++) { id = proximaDaTrilha(ts[b]); if (id) return id; } }
     return null;
   }
   function moduloCompleto(m) { return m.licoes.length > 0 && m.licoes.every(function (l) { return feita(l.id); }); }
@@ -259,15 +349,15 @@
     { id: 'ritmo', nome: 'Ritmo de 3 dias', desc: 'Estude em 3 dias seguidos.', icone: 'flame', ok: function () { return S.melhor >= 3; } },
     { id: 'xp100', nome: '100 pontos', desc: 'Some 100 pontos de experiência.', icone: 'bolt', ok: function () { return S.xp >= 100; } },
     { id: 'semerro', nome: 'Sem errar', desc: 'Termine uma lição sem nenhum erro.', icone: 'target', ok: function () { return Object.keys(S.concluidas).some(function (k) { return S.concluidas[k].estrelas === 3; }); } },
-    { id: 'modulo', nome: 'Módulo completo', desc: 'Conclua todas as lições de um módulo.', icone: 'book', ok: function () { return DISC.some(function (d) { return d.trilhas.some(function (t) { return t.modulos.some(moduloCompleto); }); }); } },
-    { id: 'curioso', nome: 'Mente curiosa', desc: 'Estude em todas as disciplinas.', icone: 'compass', ok: function () { return DISC.every(function (d) { return d.trilhas.some(function (t) { return t._flat.some(feita); }); }); } }
+    { id: 'modulo', nome: 'Módulo completo', desc: 'Conclua todas as lições de um módulo.', icone: 'book', ok: function () { return disciplinasDaSerie().some(function (d) { return trilhasDaSerie(d).some(function (t) { return t.modulos.some(moduloCompleto); }); }); } },
+    { id: 'curioso', nome: 'Mente curiosa', desc: 'Estude em todas as disciplinas.', icone: 'compass', ok: function () { return disciplinasDaSerie().every(function (d) { return trilhasDaSerie(d).some(function (t) { return t._flat.some(feita); }); }); } }
   ];
   function medalhasAtuais() { return MEDALHAS.filter(function (m) { return m.ok(); }).map(function (m) { return m.id; }); }
 
   /* ---------- Navegação ---------- */
   function ir(tela, params, anim) {
     ui.screen = tela; ui.params = params || {};
-    if (tela === 'inicio' || tela === 'disciplinas' || tela === 'apostila' || tela === 'perfil' || tela === 'praticar') ui.tab = tela;
+    if (tela === 'inicio' || tela === 'disciplinas' || tela === 'apostila' || tela === 'perfil' || tela === 'praticar' || tela === 'turma') ui.tab = tela;
     if (tela === 'bitinho') ui.tab = 'inicio';
     if (tela === 'trilha') ui.tab = 'disciplinas';
     render(anim || 'fwd');
@@ -275,6 +365,84 @@
   function toast(msg) {
     var t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; t.setAttribute('role', 'status');
     document.body.appendChild(t); setTimeout(function () { t.remove(); }, 2400);
+  }
+
+  function papelEquipe() { return !!(auth.profile && ['teacher', 'developer'].indexOf(auth.profile.role) >= 0); }
+  function carregarTurma() {
+    if (!cloudClient || !auth.profile) return Promise.resolve();
+    turmaDados.loading = true; turmaDados.erro = '';
+    var uid = auth.profile.id, papel = auth.profile.role;
+    return (async function () {
+      try {
+        var classes = [], memberships = [], assignments = [], profiles = [], progress = [], submissions = [];
+        if (papelEquipe()) {
+          var rc = await cloudClient.from('classes').select('id,name,grade,active,created_at').order('created_at', { ascending: false });
+          if (rc.error) throw rc.error; classes = rc.data || [];
+        } else {
+          var rm = await cloudClient.from('class_memberships').select('class_id,student_id,joined_at').eq('student_id', uid);
+          if (rm.error) throw rm.error; memberships = rm.data || [];
+          var idsAluno = memberships.map(function (x) { return x.class_id; });
+          if (idsAluno.length) { var rca = await cloudClient.from('classes').select('id,name,grade,active,created_at').in('id', idsAluno); if (rca.error) throw rca.error; classes = rca.data || []; }
+        }
+        var ids = classes.map(function (x) { return x.id; });
+        if (papelEquipe() && classes.length) {
+          var rcodes = await cloudClient.rpc('get_owned_class_invite_codes');
+          if (rcodes.error) throw rcodes.error;
+          (rcodes.data || []).forEach(function (codigo) { var turma = classes.find(function (x) { return x.id === codigo.class_id; }); if (turma) turma.invite_code = codigo.invite_code; });
+        }
+        if (ids.length) {
+          var ra = await cloudClient.from('assignments').select('id,class_id,title,instructions,language,published,due_at,created_at').in('class_id', ids).order('created_at', { ascending: false });
+          if (ra.error) throw ra.error; assignments = ra.data || [];
+          if (papelEquipe()) {
+            var rmem = await cloudClient.from('class_memberships').select('class_id,student_id,joined_at').in('class_id', ids);
+            if (rmem.error) throw rmem.error; memberships = rmem.data || [];
+            var studentIds = Array.from(new Set(memberships.map(function (x) { return x.student_id; })));
+            if (papel === 'developer') {
+              var rAllProfiles = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
+              if (rAllProfiles.error) throw rAllProfiles.error;
+              profiles = rAllProfiles.data || [];
+              studentIds = profiles.filter(function (p) { return p.role === 'student'; }).map(function (p) { return p.id; });
+            }
+            if (studentIds.length) {
+              if (papel !== 'developer') { var rp = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').in('id', studentIds); if (rp.error) throw rp.error; profiles = rp.data || []; }
+              var rprog = await cloudClient.from('lesson_progress').select('student_id,completed,stars,updated_at').in('student_id', studentIds); if (rprog.error) throw rprog.error; progress = rprog.data || [];
+            }
+          }
+          var assignIds = assignments.map(function (x) { return x.id; });
+          if (assignIds.length) { var rs = await cloudClient.from('assignment_submissions').select('assignment_id,student_id,answer,submitted_at').in('assignment_id', assignIds); if (rs.error) throw rs.error; submissions = rs.data || []; }
+        }
+        if (papel === 'developer' && !ids.length) {
+          var rPerfisAdmin = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
+          if (rPerfisAdmin.error) throw rPerfisAdmin.error;
+          profiles = rPerfisAdmin.data || [];
+          var alunosAdmin = profiles.filter(function (p) { return p.role === 'student'; }).map(function (p) { return p.id; });
+          if (alunosAdmin.length) { var rProgressoAdmin = await cloudClient.from('lesson_progress').select('student_id,completed,stars,updated_at').in('student_id', alunosAdmin); if (rProgressoAdmin.error) throw rProgressoAdmin.error; progress = rProgressoAdmin.data || []; }
+        }
+        turmaDados = { loading: false, erro: '', classes: classes, assignments: assignments, memberships: memberships, profiles: profiles, progress: progress, submissions: submissions };
+      } catch (_) { turmaDados.loading = false; turmaDados.erro = 'Não foi possível carregar os dados da turma agora. Confira a conexão ou as permissões do Supabase.'; }
+    })();
+  }
+  async function abrirTurma() {
+    if (!cloudConfigured || !auth.profile) { toast('A área de turma fica disponível quando o Bitinho estiver conectado ao Supabase.'); return; }
+    ui.screen = 'turma'; ui.tab = 'turma'; ui.params = {}; turmaDados.loading = true; turmaDados.erro = ''; render('fade');
+    await carregarTurma();
+    if (ui.screen === 'turma') render(null);
+  }
+  function dataAcesso(data) {
+    if (!data) return 'Ainda não acessou online';
+    var quando = new Date(data), diff = Math.max(0, Date.now() - quando.getTime());
+    if (diff < 60000) return 'Acessou há menos de 1 min';
+    if (diff < 3600000) return 'Acessou há ' + Math.floor(diff / 60000) + ' min';
+    if (diff < 86400000) return 'Acessou há ' + Math.floor(diff / 3600000) + ' h';
+    return 'Acessou em ' + quando.toLocaleDateString('pt-BR') + ' às ' + quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+  function dataUltimaLicao(progresso) {
+    var marca = progresso.filter(function (p) { return p.completed && p.updated_at; }).reduce(function (maisRecente, p) { return !maisRecente || new Date(p.updated_at).getTime() > new Date(maisRecente).getTime() ? p.updated_at : maisRecente; }, '');
+    if (!marca) return 'ainda sem lições concluídas';
+    var diff = Math.max(0, Date.now() - new Date(marca).getTime());
+    if (diff < 3600000) return 'última lição há ' + Math.max(1, Math.floor(diff / 60000)) + ' min';
+    if (diff < 86400000) return 'última lição há ' + Math.floor(diff / 3600000) + ' h';
+    return 'última lição em ' + new Date(marca).toLocaleDateString('pt-BR');
   }
 
   /* ---------- Lição ---------- */
@@ -332,7 +500,11 @@
     var estrelas = L.erros === 0 ? 3 : L.erros <= 2 ? 2 : 1;
     var ganho = 0;
     if (!jaTinha) { ganho = info.l.xp + (L.erros === 0 ? 10 : 0); S.xp += ganho; }
-    if (!jaTinha || estrelas > estrelasDe(L.id)) S.concluidas[L.id] = { estrelas: Math.max(estrelas, estrelasDe(L.id)) };
+    var xpAnteriorLicao = Number((S.concluidas[L.id] || {}).xp) || 0;
+    if (!jaTinha || estrelas > estrelasDe(L.id)) S.concluidas[L.id] = { estrelas: Math.max(estrelas, estrelasDe(L.id)), xp: Math.max(xpAnteriorLicao, ganho) };
+    if (cloudConfigured && auth.profile && auth.profile.role === 'student') {
+      if (S.cloudProgressPending.indexOf(L.id) < 0) S.cloudProgressPending.push(L.id);
+    }
     var h = hoje();
     if (S.ultimoDia !== h) {
       S.streak = S.ultimoDia && diasEntre(S.ultimoDia, h) <= 2 && S.streak > 0 ? S.streak + 1 : 1;
@@ -349,6 +521,45 @@
   }
 
   /* ---------- Telas ---------- */
+  function telaTurma() {
+    if (!auth.profile || !cloudConfigured) return '<header class="pad"><span class="eyebrow">ÁREA DA TURMA</span><h1 class="title-xl">Turma</h1><p class="muted">Entre na sua conta online para acessar turmas e atividades.</p></header>';
+    var professor = papelEquipe(), papelNome = auth.profile.role === 'developer' ? 'Desenvolvedor' : professor ? 'Professor' : 'Aluno';
+    var h = '<header class="pad classroom-head"><span class="eyebrow">BITINHO · ' + papelNome.toUpperCase() + '</span><h1 class="title-xl">' + (professor ? 'Sua área de ensino' : 'Minha turma') + '</h1><p class="muted">' + (professor ? 'Organize turmas, publique atividades e acompanhe quem já enviou.' : 'Acompanhe as atividades e seu progresso com a turma.') + '</p></header>';
+    if (turmaDados.loading) return h + '<div class="pad"><div class="classroom-empty">Carregando as informações da turma…</div></div>';
+    if (turmaDados.erro) h += '<div class="pad"><div class="classroom-alert">' + esc(turmaDados.erro) + '<button class="btn soft" data-act="turmaAtualizar">Tentar novamente</button></div></div>';
+    if (auth.profile.role === 'developer') {
+      var alunosAdmin = turmaDados.profiles.filter(function (p) { return p.role === 'student'; }), ativosRecentes = alunosAdmin.filter(function (p) { return p.last_seen_at && Date.now() - new Date(p.last_seen_at).getTime() < 7 * 86400000; }).length;
+      h += '<section class="pad developer-overview"><span class="eyebrow">VISÃO DOS DESENVOLVEDORES</span><h2 class="title-md">Atividade da plataforma</h2><div class="developer-stats"><div><strong>' + alunosAdmin.length + '</strong><small>alunos cadastrados</small></div><div><strong>' + ativosRecentes + '</strong><small>acessaram nos últimos 7 dias</small></div><div><strong>' + turmaDados.classes.length + '</strong><small>turmas criadas</small></div></div><details class="developer-student-list"><summary>Ver alunos e último acesso (' + Math.min(100, alunosAdmin.length) + (alunosAdmin.length > 100 ? ' de ' + alunosAdmin.length : '') + ')</summary><div class="classroom-students">' + alunosAdmin.slice(0, 100).map(function (aluno) { var progressoAdmin = turmaDados.progress.filter(function (p) { return p.student_id === aluno.id && p.completed; }); return '<div class="classroom-student"><span class="classroom-avatar">' + esc((aluno.display_name || 'A').slice(0, 1).toUpperCase()) + '</span><span><strong>' + esc(aluno.display_name || 'Aluno') + ' · ' + esc(aluno.grade === '1-medio' ? '1ª série' : aluno.grade === '2-medio' ? '2ª série' : aluno.grade === '3-medio' ? '3ª série' : 'série não informada') + '</strong><small>' + progressoAdmin.length + ' lições · ' + esc(dataAcesso(aluno.last_seen_at)) + ' · ' + esc(dataUltimaLicao(progressoAdmin)) + '</small></span></div>'; }).join('') + '</div></details></section>';
+    }
+    if (!professor) h += '<section class="pad classroom-join"><form data-form="turmaEntrar"><div><span class="eyebrow">CÓDIGO DE CONVITE</span><h2 class="title-md">Entrar em uma turma</h2><p class="muted">Peça o código ao seu professor.</p></div><label class="classroom-field"><span>Código da turma</span><input name="codigo" required maxlength="24" autocomplete="off" placeholder="Ex.: A1B2C3D4"></label><button class="btn primary" type="submit">Entrar na turma</button></form></section>';
+    if (professor) h += '<section class="pad classroom-create"><form data-form="turmaCriar"><div><span class="eyebrow">NOVA TURMA</span><h2 class="title-md">Criar uma turma</h2></div><label class="classroom-field"><span>Nome da turma</span><input name="nome" required minlength="2" maxlength="80" placeholder="Ex.: Informática · 1º A"></label><label class="classroom-field"><span>Série</span><select name="serie" required><option value="">Selecione</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label><button class="btn primary" type="submit">Criar turma</button></form></section>';
+    if (!turmaDados.classes.length) return h + '<div class="pad"><div class="classroom-empty">' + (professor ? 'Crie sua primeira turma para publicar atividades.' : 'Você ainda não entrou em uma turma. Use o código enviado pelo professor.') + '</div></div>';
+    turmaDados.classes.forEach(function (c) {
+      var membros = turmaDados.memberships.filter(function (x) { return x.class_id === c.id; });
+      h += '<section class="pad classroom-class"><header class="classroom-class-head"><div><span class="soft-tag">' + (c.grade === '1-medio' ? '1ª série' : c.grade === '2-medio' ? '2ª série' : '3ª série') + '</span><h2 class="title-md">' + esc(c.name) + '</h2></div>' + (professor ? '<div class="classroom-code"><small>CÓDIGO PARA OS ALUNOS</small><strong>' + esc(c.invite_code) + '</strong></div>' : '') + '</header>';
+      if (professor) {
+        h += '<details class="classroom-roster"><summary>' + membros.length + ' aluno' + (membros.length === 1 ? '' : 's') + ' · ver acompanhamento</summary><div class="classroom-students">';
+        if (!membros.length) h += '<p class="muted">Quando os alunos entrarem com o código, aparecerão aqui.</p>';
+        membros.forEach(function (membro) { var perfilAluno = turmaDados.profiles.find(function (p) { return p.id === membro.student_id; }) || {}, progressoAluno = turmaDados.progress.filter(function (p) { return p.student_id === membro.student_id && p.completed; }); h += '<div class="classroom-student"><span class="classroom-avatar">' + esc((perfilAluno.display_name || 'A').slice(0, 1).toUpperCase()) + '</span><span><strong>' + esc(perfilAluno.display_name || 'Aluno') + '</strong><small>' + progressoAluno.length + ' lição' + (progressoAluno.length === 1 ? '' : 'ões') + ' concluída' + (progressoAluno.length === 1 ? '' : 's') + ' · ' + esc(dataUltimaLicao(progressoAluno)) + '</small></span></div>'; });
+        h += '</div></details><details class="classroom-new-assignment"><summary>＋ Publicar uma atividade</summary><form data-form="atividadeCriar" data-class="' + esc(c.id) + '"><label class="classroom-field"><span>Título</span><input name="titulo" required minlength="2" maxlength="120" placeholder="Ex.: Minha primeira página"></label><label class="classroom-field"><span>Orientações</span><textarea name="orientacoes" rows="3" maxlength="4000" placeholder="Explique o que a turma deve fazer"></textarea></label><div class="classroom-form-row"><label class="classroom-field"><span>Área</span><select name="linguagem"><option value="html">HTML</option><option value="python">Python</option><option value="javascript">JavaScript</option><option value="pascal">Pascal</option><option value="canva">Canva</option><option value="other">Outra</option></select></label><label class="classroom-field"><span>Prazo (opcional)</span><input name="prazo" type="date"></label></div><label class="classroom-check"><input name="publicada" type="checkbox" checked> Publicar para os alunos desta turma</label><button class="btn primary" type="submit">Salvar atividade</button></form></details>';
+      }
+      var atividades = turmaDados.assignments.filter(function (a) { return a.class_id === c.id && (professor || a.published); });
+      h += '<div class="classroom-assignments"><h3>Atividades</h3>';
+      if (!atividades.length) h += '<p class="muted">' + (professor ? 'Ainda não há atividades nesta turma.' : 'Seu professor ainda não publicou atividades.') + '</p>';
+      atividades.forEach(function (atividade) {
+        var entregas = turmaDados.submissions.filter(function (s) { return s.assignment_id === atividade.id; });
+        var prazoEncerrado = !!atividade.due_at && new Date(atividade.due_at).getTime() < Date.now();
+        var prazoLabel = atividade.due_at ? '<div class="classroom-deadline' + (prazoEncerrado ? ' expired' : '') + '">' + (prazoEncerrado ? 'Prazo encerrado' : 'Enviar até') + ' · ' + new Date(atividade.due_at).toLocaleDateString('pt-BR') + '</div>' : '';
+        h += '<article class="classroom-assignment"><div class="classroom-assignment-top"><span class="soft-tag">' + esc(String(atividade.language || '').toUpperCase()) + '</span>' + (professor ? '<span class="small muted">' + entregas.length + ' de ' + membros.length + ' enviados · ' + (atividade.published ? 'Publicada' : 'Rascunho') + '</span>' : '') + '</div><h4>' + esc(atividade.title) + '</h4><p>' + esc(atividade.instructions || 'Sem orientações adicionais.').replace(/\n/g, '<br>') + '</p>' + prazoLabel;
+        if (professor) entregas.forEach(function (entrega) { var nomeEntrega = turmaDados.profiles.find(function (p) { return p.id === entrega.student_id; }); h += '<details class="classroom-submission"><summary>' + esc(nomeEntrega ? nomeEntrega.display_name : 'Aluno') + ' · enviado ' + new Date(entrega.submitted_at).toLocaleDateString('pt-BR') + '</summary><pre>' + esc(entrega.answer) + '</pre></details>'; });
+        else { var minhaEntrega = entregas.find(function (s) { return s.student_id === auth.profile.id; }); h += minhaEntrega ? '<div class="classroom-submitted">✓ Enviado em ' + new Date(minhaEntrega.submitted_at).toLocaleDateString('pt-BR') + '</div><pre class="classroom-answer">' + esc(minhaEntrega.answer) + '</pre>' : prazoEncerrado ? '<div class="classroom-deadline expired">O prazo terminou e o envio foi encerrado.</div>' : '<form data-form="atividadeEnviar" data-assignment="' + esc(atividade.id) + '"><label class="classroom-field"><span>Sua resposta</span><textarea name="resposta" required maxlength="12000" rows="5" placeholder="Escreva sua resposta ou cole seu código aqui"></textarea></label><button class="btn primary" type="submit">Enviar atividade</button></form>'; }
+        h += '</article>';
+      });
+      h += '</div></section>';
+    });
+    return h;
+  }
+
   function telaInicio() {
     var alvo = alvoContinuar(), p = S.hojeQtd, meta = S.config.meta;
     var bitinho = '<button type="button" class="home-mascot" data-act="abrirBitinho" aria-label="Personalizar o Bitinho" title="Personalizar o Bitinho"><span class="mascot-reaction-bubble" aria-hidden="true"></span><span class="mascot-sparkles" aria-hidden="true">✦　✧　✦</span>' + mascote('feliz', 74, S.skinEquipada) + '<span class="home-mascot-caption">Personalizar</span></button>';
@@ -377,7 +588,7 @@
     var bolinhasMeta = Array.apply(null, Array(meta)).map(function (_, n) { return '<i class="' + (n < p ? 'done' : '') + '" aria-hidden="true"></i>'; }).join('');
     h += '<div class="pad home-goal-wrap"><section class="home-goal"><div class="home-goal-copy"><span class="eyebrow">UM POUCO POR DIA</span><strong>Meta de hoje</strong><span class="home-goal-count">' + Math.min(p, meta) + ' de ' + meta + (meta === 1 ? ' lição' : ' lições') + '</span><p>' + (p >= meta ? 'Meta cumprida. Continue no seu ritmo!' : 'Cada lição concluída conta. Vá no seu ritmo!') + '</p></div><div class="home-goal-dots" role="progressbar" aria-valuenow="' + Math.min(p, meta) + '" aria-valuemin="0" aria-valuemax="' + meta + '" aria-label="' + pct + '% da meta diária concluída">' + bolinhasMeta + '</div></section></div>';
     h += '<div class="pad list home-disciplines"><div class="section-h"><div><span class="eyebrow">SEU APRENDIZADO</span><h2 class="title-md">Suas disciplinas</h2></div><button class="linkbtn" data-act="tab" data-t="disciplinas">Ver todas</button></div>';
-    DISC.forEach(function (d) {
+    disciplinasDaSerie().forEach(function (d) {
       var t = totais(d);
       h += '<button class="disc discipline-card" data-discipline="' + esc(d.id) + '" data-act="disc" data-id="' + d.id + '"><span class="badge-ic">' + ic(d.icone) + '</span><span style="min-width:0"><span class="name">' + esc(d.nome) + '</span>' + bar(t.pct) + '</span><span class="pct">' + t.pct + '%</span></button>';
     });
@@ -385,25 +596,31 @@
   }
 
   function telaDisciplinas() {
-    var h = '<header class="pad stack" style="display:flex;flex-direction:column;gap:4px"><span class="eyebrow">Escolha por onde começar</span><h1 class="title-xl">Disciplinas</h1></header><div class="pad list">';
-    DISC.forEach(function (d) {
+    var grade = S.anoEscolar === '1-medio' ? '1ª série' : S.anoEscolar === '2-medio' ? '2ª série' : S.anoEscolar === '3-medio' ? '3ª série' : '';
+    var h = '<header class="pad stack" style="display:flex;flex-direction:column;gap:4px"><span class="eyebrow">' + (grade ? 'Trilhas da ' + grade : 'Escolha por onde começar') + '</span><h1 class="title-xl">Disciplinas</h1><p class="muted">' + (grade ? 'Conteúdo organizado para sua série.' : 'Explore todas as trilhas disponíveis.') + '</p></header><div class="pad list">';
+    disciplinasDaSerie().forEach(function (d) {
       var t = totais(d);
+      var trilhas = trilhasDaSerie(d);
       h += '<button class="discbig discipline-card" data-discipline="' + esc(d.id) + '" data-act="disc" data-id="' + d.id + '"><span class="row"><span class="badge-ic">' + ic(d.icone) + '</span><span style="min-width:0"><span class="name">' + esc(d.nome) + '</span><span class="small muted" style="display:block;margin-top:4px">' + esc(d.descricao) + '</span></span></span>' +
-        '<span class="trilha-tags">' + d.trilhas.map(function (tr) { return '<span class="soft-tag">' + esc(tr.nome) + '</span>'; }).join('') + '</span>' +
+        '<span class="trilha-tags">' + trilhas.map(function (tr) { return '<span class="soft-tag">' + esc(tr.nome) + '</span>'; }).join('') + '</span>' +
         '<span class="foot">' + bar(t.pct) + '<span>' + t.ok + '/' + t.tot + ' lições</span></span></button>';
     });
+    var planejadas = trilhasEmPreparacao();
+    if (planejadas.length) h += '<section class="pad" style="grid-column:1/-1"><div class="section-h"><div><span class="eyebrow">PRÓXIMAS TRILHAS</span><h2 class="title-md">Em preparação</h2></div></div>' + planejadas.map(function (x) { return '<div class="soon">' + ic(x.icone) + '<span><strong>' + esc(x.nome) + '</strong><small style="display:block">' + esc(x.descricao) + ' · as aulas serão adicionadas conforme a ementa.</small></span></div>'; }).join('') + '</section>';
     return h + '</div>';
   }
 
   function telaTrilha() {
     var d = DISC.find(function (x) { return x.id === ui.params.disc; });
     if (!d) return telaDisciplinas();
-    var tid = ui.trilhaSel[d.id] || d.trilhas[0].id;
-    var t = d.trilhas.find(function (x) { return x.id === tid; }) || d.trilhas[0];
+    var trilhas = trilhasDaSerie(d);
+    if (!trilhas.length) return telaDisciplinas();
+    var tid = ui.trilhaSel[d.id] || trilhas[0].id;
+    var t = trilhas.find(function (x) { return x.id === tid; }) || trilhas[0];
     var prog = t._flat.filter(feita).length, tot = t._flat.length, pct = tot ? Math.round(prog / tot * 100) : 0;
     var atual = proximaDaTrilha(t);
     var h = '<header class="pad" style="display:flex;flex-direction:column;gap:6px"><button class="backbtn" data-act="voltar">' + ic('chevL') + '<span>Disciplinas</span></button><span class="eyebrow">' + esc(d.nome) + '</span><h1 class="title-lg">' + esc(t.nome) + '</h1></header>';
-    if (d.trilhas.length > 1) h += '<div class="pad"><div class="seg" role="tablist">' + d.trilhas.map(function (x) { return '<button role="tab" class="' + (x.id === t.id ? 'on' : '') + '" data-act="trilha" data-d="' + d.id + '" data-id="' + x.id + '">' + esc(x.nome) + '</button>'; }).join('') + '</div></div>';
+    if (trilhas.length > 1) h += '<div class="pad"><div class="seg" role="tablist">' + trilhas.map(function (x) { return '<button role="tab" class="' + (x.id === t.id ? 'on' : '') + '" data-act="trilha" data-d="' + d.id + '" data-id="' + x.id + '">' + esc(x.nome) + '</button>'; }).join('') + '</div></div>';
     h += '<div class="pad"><div class="card plain"><div class="section-h"><strong>Seu progresso</strong><span class="small muted">' + prog + ' de ' + tot + ' lições</span></div><div style="height:10px"></div>' + bar(pct) + '</div></div>';
     h += '<div class="pad" style="display:flex;flex-direction:column;gap:20px">';
     t.modulos.forEach(function (m, mi) {
@@ -806,12 +1023,20 @@
   function praticaAtual() { return PRATICA_EXERCICIOS[praticaEstado.lang].find(function (x) { return x.id === praticaEstado.exercicio; }) || PRATICA_EXERCICIOS[praticaEstado.lang][0]; }
   function chavePratica() { return praticaEstado.exercicio; }
   function telaPraticar() {
+    var permitidas = linguagensDaSerie();
+    if (permitidas.indexOf(praticaEstado.lang) < 0) {
+      praticaEstado.lang = permitidas[0];
+      praticaEstado.exercicio = PRATICA_EXERCICIOS[praticaEstado.lang][0].id;
+      praticaEstado.codigo = praticaEstado.codigos[praticaEstado.exercicio] !== undefined ? praticaEstado.codigos[praticaEstado.exercicio] : PRATICA_EXERCICIOS[praticaEstado.lang][0].exemplo;
+      praticaEstado.diagnosticos = []; praticaEstado.resultado = null;
+    }
     var idioma = praticaEstado.lang, atual = praticaAtual(), html = idioma === 'html';
-    var linguagens = [['html', 'HTML'], ['python', 'Python']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === idioma ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('');
+    var nomesLinguagens = { html: 'HTML', python: 'Python' };
+    var linguagens = permitidas.map(function (id) { return '<option value="' + id + '"' + (id === idioma ? ' selected' : '') + '>' + nomesLinguagens[id] + '</option>'; }).join('');
     var exercicios = PRATICA_EXERCICIOS[idioma].map(function (x) { return '<option value="' + x.id + '"' + (x.id === praticaEstado.exercicio ? ' selected' : '') + '>' + esc(x.nome) + '</option>'; }).join('');
     var mensagens = praticaEstado.diagnosticos.length ? '<strong>' + esc(praticaEstado.diagnosticos[0].titulo) + '</strong><ul>' + praticaEstado.diagnosticos.map(function (x) { return '<li>Linha ' + x.linha + ': ' + esc(x.mensagem) + '</li>';  }).join('') + '</ul>' : praticaEstado.resultado ? '<strong>' + esc(praticaEstado.resultado.titulo) + '</strong><span>' + esc(praticaEstado.resultado.mensagem) + '</span>' : '<strong>Pronto para praticar?</strong><span>Escreva seu código e toque em “Verificar código”.</span>';
     var preview = html ? '<button type="button" class="practice-preview-btn" data-act="praticaPrevia">▣ Prévia HTML</button>' : '<button type="button" disabled title="Python não é executado nesta apostila">Executar Python indisponível</button>';
-    return '<div class="practice-shell"><header class="practice-header"><button type="button" class="backbtn" data-act="praticaVoltar" aria-label="Voltar para a tela anterior">' + ic('chevL') + '<span> Voltar</span></button><div class="practice-heading"><strong>Praticar</strong><small>HTML e Python · revisão passo a passo</small></div><button type="button" class="practice-spin" data-act="praticaGirar" aria-label="Girar o terminal em 360 graus">↻ 360°</button></header><section class="practice-terminal" id="practice-terminal" aria-label="Terminal de prática"><div class="practice-terminal-top"><span class="practice-dots"><i></i><i></i><i></i></span><span>bitinho / praticar</span><span class="practice-online-label">editor</span></div><div class="practice-controls"><label class="sr-only" for="practice-language">Escolha a linguagem</label><select id="practice-language" aria-label="Linguagem">' + linguagens + '</select><label class="sr-only" for="practice-exercise">Escolha o exercício</label><select id="practice-exercise" aria-label="Exercício">' + exercicios + '</select><p class="practice-prompt">' + esc(atual.pedido) + '</p><div class="practice-actions"><button type="button" class="practice-check" data-act="praticaVerificar"><span>✓</span> Verificar código</button><button type="button" class="practice-ai" data-act="praticaIA"><span>✦</span> Revisar com IA</button>' + preview + '<button type="button" class="practice-clear" data-act="praticaLimpar">Limpar editor</button></div></div><div class="practice-editor-box"><pre id="practice-highlight" class="practice-code-layer practice-highlight" aria-hidden="true"></pre><textarea id="practice-editor" class="practice-code-layer practice-editor" aria-label="Editor de código ' + (html ? 'HTML' : 'Python') + '" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div><div class="practice-feedback ' + (praticaEstado.resultado ? (praticaEstado.resultado.ok ? 'ok' : 'error') : '') + '" id="practice-feedback" aria-live="polite" role="status">' + mensagens + '</div><section class="practice-ai-result" id="practice-ai-result" aria-live="polite" hidden></section><div class="practice-preview" id="practice-preview"><div class="practice-preview-label">Prévia isolada do HTML</div><iframe title="Prévia isolada do HTML" sandbox="" hidden></iframe></div><div class="practice-footer"><button type="button" class="practice-copy" data-act="praticaCopiar"><span>⧉</span><b>Copiar código</b><small>Levar para outro editor</small></button><button type="button" class="practice-download" data-act="praticaBaixar"><span>↓</span><b>Baixar arquivo</b><small>Salvar no seu dispositivo</small></button></div><div class="practice-hint">A revisão aparece separada do seu código para você entender a sugestão e escrevê-la por conta própria. Python não é executado nesta versão.</div></section></div>';
+    return '<div class="practice-shell"><header class="practice-header"><button type="button" class="backbtn" data-act="praticaVoltar" aria-label="Voltar para a tela anterior">' + ic('chevL') + '<span> Voltar</span></button><div class="practice-heading"><strong>Praticar</strong><small>' + permitidas.map(function (id) { return nomesLinguagens[id]; }).join(' e ') + ' · revisão passo a passo</small></div><button type="button" class="practice-spin" data-act="praticaGirar" aria-label="Girar o terminal em 360 graus">↻ 360°</button></header><section class="practice-terminal" id="practice-terminal" aria-label="Terminal de prática"><div class="practice-terminal-top"><span class="practice-dots"><i></i><i></i><i></i></span><span>bitinho / praticar</span><span class="practice-online-label">editor</span></div><div class="practice-controls"><label class="sr-only" for="practice-language">Escolha a linguagem</label><select id="practice-language" aria-label="Linguagem">' + linguagens + '</select><label class="sr-only" for="practice-exercise">Escolha o exercício</label><select id="practice-exercise" aria-label="Exercício">' + exercicios + '</select><p class="practice-prompt">' + esc(atual.pedido) + '</p><div class="practice-actions"><button type="button" class="practice-check" data-act="praticaVerificar"><span>✓</span> Verificar código</button><button type="button" class="practice-ai" data-act="praticaIA"><span>✦</span> Revisar código</button>' + preview + '<button type="button" class="practice-clear" data-act="praticaLimpar">Limpar editor</button></div></div><div class="practice-editor-box"><pre id="practice-highlight" class="practice-code-layer practice-highlight" aria-hidden="true"></pre><textarea id="practice-editor" class="practice-code-layer practice-editor" aria-label="Editor de código ' + (html ? 'HTML' : 'Python') + '" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div><div class="practice-feedback ' + (praticaEstado.resultado ? (praticaEstado.resultado.ok ? 'ok' : 'error') : '') + '" id="practice-feedback" aria-live="polite" role="status">' + mensagens + '</div><section class="practice-ai-result" id="practice-ai-result" aria-live="polite" hidden></section><div class="practice-preview" id="practice-preview"><div class="practice-preview-label">Prévia isolada do HTML</div><iframe title="Prévia isolada do HTML" sandbox="" hidden></iframe></div><div class="practice-footer"><button type="button" class="practice-copy" data-act="praticaCopiar"><span>⧉</span><b>Copiar código</b><small>Levar para outro editor</small></button><button type="button" class="practice-download" data-act="praticaBaixar"><span>↓</span><b>Baixar arquivo</b><small>Salvar no seu dispositivo</small></button></div><div class="practice-hint">A revisão aparece separada do seu código para você entender a sugestão e escrevê-la por conta própria. Python não é executado nesta versão.</div></section></div>';
   }
   function guardarCodigoPratica() { var ta = document.getElementById('practice-editor'); if (ta) { praticaEstado.codigo = ta.value; praticaEstado.codigos[chavePratica()] = ta.value; } }
   function destacarCodigoPratica() {
@@ -869,23 +1094,32 @@
     }
     return { explicacao: explicacao, codigo: codigo, passos: passos };
   }
-  async function revisarPraticaComIA() {
+  async function revisarPraticaComIA(confirmado) {
     guardarCodigoPratica(); var texto = praticaEstado.codigo, exercicio = praticaAtual(), botao = document.querySelector('[data-act="praticaIA"]'), area = document.getElementById('practice-ai-result');
     if (!texto.trim()) { mostrarRevisaoPratica('Escreva seu código primeiro', 'Digite uma tentativa no editor e peça a revisão quando estiver pronto.', '', [], 'Revisão guiada'); return; }
+    if ((cloudConfigured || window.BITINHO_IA_ENDPOINT) && !consentiuEnvioIA && !confirmado) {
+      if (area) { area.hidden = false; area.innerHTML = '<div class="practice-ai-consent"><div class="practice-ai-title"><span>🔒</span><div><strong>Antes de pedir a revisão online</strong><small>Você escolhe se quer continuar</small></div></div><p>O código escrito neste exercício será enviado ao serviço de IA configurado para gerar a explicação e a sugestão. Não envie senhas, dados pessoais ou código confidencial.</p><div class="practice-ai-consent-actions"><button type="button" class="practice-ai-cancel" data-act="praticaIACancelar">Cancelar</button><button type="button" class="practice-ai-confirm" data-act="praticaIAConfirmar">Continuar e enviar código</button></div></div>'; }
+      return;
+    }
+    if (confirmado) consentiuEnvioIA = true;
     if (area) { area.hidden = false; area.innerHTML = '<div class="practice-ai-loading">✨ Lendo seu código e preparando uma explicação…</div>'; }
     if (botao) { botao.disabled = true; botao.textContent = 'Analisando…'; }
     try {
-      var endpoint = window.BITINHO_IA_ENDPOINT;
-      if (endpoint) {
-        var response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ linguagem: praticaEstado.lang, exercicio: exercicio.nome, objetivo: exercicio.pedido, codigo: texto }) });
-        if (!response.ok) throw new Error('Não consegui acessar a revisão agora. Tente novamente em instantes.');
-        var data = await response.json(); mostrarRevisaoPratica('Vamos ajustar juntos', data.explicacao || 'Veja a sugestão e compare com o seu código.', data.codigoCorrigido || '', data.passos || [], 'Revisão por IA');
+      var endpoint = window.BITINHO_IA_ENDPOINT || (cloudConfigured ? '/api/revisar' : '');
+      if (endpoint && cloudClient) {
+        var sessaoIA = await cloudClient.auth.getSession(), accessTokenIA = sessaoIA.data && sessaoIA.data.session && sessaoIA.data.session.access_token;
+        if (!accessTokenIA) throw new Error('Entre na sua conta para pedir uma revisão com IA.');
+        var chavePublicaIA = (window.BITINHO_SUPABASE_CONFIG || {}).publishableKey || '';
+        var response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + accessTokenIA, 'apikey': chavePublicaIA }, body: JSON.stringify({ linguagem: praticaEstado.lang, exercicio: exercicio.nome, objetivo: exercicio.pedido, codigo: texto }) });
+        var data = await response.json();
+        if (!response.ok) throw new Error(data.erro || 'Não consegui acessar a revisão agora. Tente novamente em instantes.');
+        mostrarRevisaoPratica('Vamos ajustar juntos', data.explicacao || 'Veja a sugestão e compare com o seu código.', data.codigoCorrigido || '', data.passos || [], 'Revisão por IA');
       } else {
         var erros = praticaEstado.lang === 'html' ? analisarHTMLPratica(texto) : analisarPythonPratica(texto), sugestao = revisaoLocalPratica(texto, erros, exercicio);
         mostrarRevisaoPratica('Vamos ajustar juntos', sugestao.explicacao, sugestao.codigo, sugestao.passos, 'Sugestão guiada · modo local');
       }
     } catch (e) { if (area) area.innerHTML = '<div class="practice-ai-loading">' + esc(e.message || 'A revisão não ficou disponível. Tente de novo.') + '</div>'; }
-    finally { if (botao) { botao.disabled = false; botao.innerHTML = '✨ Revisar com IA'; } }
+    finally { if (botao) { botao.disabled = false; botao.innerHTML = '✨ Revisar código'; } }
   }
   function verificarPratica() {
     guardarCodigoPratica(); var texto = praticaEstado.codigo;
@@ -910,12 +1144,15 @@
   }
   function voltarDaPratica() { var alvo = praticaEstado.retorno || { screen: 'apostila', tab: 'apostila', scroll: 0 }; ui.screen = alvo.screen; ui.tab = alvo.tab; render('back'); var tela = document.getElementById('screen'); if (tela) tela.scrollTop = alvo.scroll || 0; }
   function telaApostila() {
-    var h = '<header class="pad apostila-head"><span class="eyebrow">Guia de estudo passo a passo</span><h1 class="title-xl">Apostila</h1><p class="muted">Escolha uma linguagem para ver os capítulos.</p><button type="button" class="btn soft ap-practice-entry" data-act="abrirPraticar">' + ic('terminal') + 'Praticar HTML ou Python</button></header>';
+    var permitidas = linguagensDaSerie();
+    if (temaApostila && permitidas.indexOf(temaApostila) < 0) temaApostila = '';
+    var rotulos = { html: 'HTML', python: 'Python' };
+    var h = '<header class="pad apostila-head"><span class="eyebrow">Guia de estudo passo a passo</span><h1 class="title-xl">Apostila</h1><p class="muted">Escolha uma linguagem para ver os capítulos.</p><button type="button" class="btn soft ap-practice-entry" data-act="abrirPraticar">' + ic('terminal') + 'Praticar ' + permitidas.map(function (id) { return rotulos[id]; }).join(' ou ') + '</button></header>';
     if (!temaApostila) {
       h += '<section class="pad apostila-chooser"><div><span class="soft-tag">ETAPA 1 DE 2</span><h2 class="title-lg" style="margin-top:8px">O que você quer estudar?</h2><p class="muted" style="margin-top:6px">Escolha uma opção. Depois explore capítulos básicos, intermediários e avançados.</p></div><div class="technology-cards">' + [
         ['html', ic('code'), 'HTML', 'Monte páginas com títulos, textos, imagens, links e formulários.', 'Você vai aprender a estruturar conteúdo para a web.', '#e87955'],
         ['python', ic('terminal'), 'Python', 'Crie programas, faça cálculos, tome decisões e automatize tarefas.', 'Você vai aprender a dar instruções ao computador.', '#3979b8']
-      ].map(function (x) { return '<button class="technology-card ' + x[0] + '" style="--lang-color:' + x[5] + '" data-act="apostilaTema" data-v="' + x[0] + '"><span class="technology-emoji">' + x[1] + '</span><span class="technology-title">' + x[2] + '</span><span class="technology-copy">' + x[3] + '</span><span class="technology-foot">' + x[4] + '</span><span class="technology-cta">Escolher ' + x[2] + ' →</span></button>'; }).join('') + '</div></section>';
+      ].filter(function (x) { return permitidas.indexOf(x[0]) >= 0; }).map(function (x) { return '<button class="technology-card ' + x[0] + '" style="--lang-color:' + x[5] + '" data-act="apostilaTema" data-v="' + x[0] + '"><span class="technology-emoji">' + x[1] + '</span><span class="technology-title">' + x[2] + '</span><span class="technology-copy">' + x[3] + '</span><span class="technology-foot">' + x[4] + '</span><span class="technology-cta">Escolher ' + x[2] + ' →</span></button>'; }).join('') + '</div></section>';
       return h;
     }
     var lang = temaApostila, m = APOSTILA_MARCA[lang], caps = capitulosApostila(lang), cur = Math.min(apEstado.cap, caps.length - 1), c = caps[cur];
@@ -950,7 +1187,7 @@
     h += '<div class="pad"><div class="card level"><div class="row"><span>Nível ' + nivel() + '</span><span class="muted">' + xpNivel + '/100 pontos</span></div>' + bar(xpNivel) + '<span class="small muted">Faltam ' + (100 - xpNivel) + ' pontos para o nível ' + (nivel() + 1) + '.</span></div></div>';
     h += '<div class="pad grid2"><div class="stat">' + ic('flame') + '<div><b>' + S.streak + '</b><span>sequência atual</span></div></div><div class="stat">' + ic('calendar') + '<div><b>' + S.diasEstudo + '</b><span>dias estudados</span></div></div><div class="stat">' + ic('bolt') + '<div><b>' + S.xp + '</b><span>pontos</span></div></div><div class="stat">' + ic('check') + '<div><b>' + concl + '</b><span>lições concluídas</span></div></div></div>';
     h += '<div class="pad list"><h2 class="title-md">Progresso por disciplina</h2>';
-    DISC.forEach(function (d) { var t = totais(d); h += '<div class="disc discipline-card" data-discipline="' + esc(d.id) + '" style="cursor:default"><span class="badge-ic">' + ic(d.icone) + '</span><span style="min-width:0"><span class="name">' + esc(d.nome) + '</span>' + bar(t.pct) + '</span><span class="pct">' + t.pct + '%</span></div>'; });
+    disciplinasDaSerie().forEach(function (d) { var t = totais(d); h += '<div class="disc discipline-card" data-discipline="' + esc(d.id) + '" style="cursor:default"><span class="badge-ic">' + ic(d.icone) + '</span><span style="min-width:0"><span class="name">' + esc(d.nome) + '</span>' + bar(t.pct) + '</span><span class="pct">' + t.pct + '%</span></div>'; });
     h += '</div><div class="pad list"><div class="section-h"><div><span class="eyebrow">SUAS VITÓRIAS</span><h2 class="title-md">Conquistas</h2></div><span class="small muted">' + ganhas.length + ' de ' + MEDALHAS.length + '</span></div>' + (!ganhas.length ? '<p class="empty-copy">Complete uma lição para desbloquear seu primeiro emblema. Cada passo conta! ✨</p>' : '') + '<div class="badges">';
     MEDALHAS.forEach(function (m) { var on = ganhas.indexOf(m.id) >= 0; h += '<div class="medal' + (on ? '' : ' off') + '" title="' + esc(m.desc) + '"><span class="m">' + ic(on ? m.icone : 'lock') + '</span><b>' + esc(m.nome) + '</b></div>'; });
     h += '</div></div>';
@@ -960,7 +1197,7 @@
       '<div class="setrow"><span class="l">Aparência</span><div class="mini-seg">' + [['auto', 'Auto'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(function (x) { return '<button class="' + (c.tema === x[0] ? 'on' : '') + '" data-act="tema" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="setrow"><span class="l">Visual da plataforma<small>Compare iPhone e Android</small></span><div class="mini-seg">' + [['ios', 'iOS'], ['android', 'Android']].map(function (x) { return '<button class="' + (c.plataforma === x[0] ? 'on' : '') + '" data-act="plat" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '</div></div>';
-    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.16</span><p>Praticar ganhou uma aba própria e um editor maior com controles e retornos mais visuais.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">Protótipo com conteúdo de exemplo. Seu progresso fica salvo neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.16</p></div>'
+    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.26</span><p>O painel da turma agora mostra quantas lições cada aluno concluiu e quando foi a última conclusão sincronizada.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">Pontos, sequência e personalização ainda ficam salvos neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.26</p></div>'
     return h;
   }
 
@@ -1015,7 +1252,8 @@
 
   function abas() {
     var itens = [['inicio', 'Início', 'home'], ['disciplinas', 'Disciplinas', 'grid'], ['apostila', 'Apostila', 'book'], ['praticar', 'Praticar', 'terminal'], ['perfil', 'Perfil', 'user']];
-    return '<nav class="tabbar" aria-label="Navegação principal"><div class="tabbar-in pad">' + itens.map(function (i) {
+    if (cloudConfigured && auth.profile) itens.splice(4, 0, ['turma', 'Turma', 'grid']);
+    return '<nav class="tabbar" aria-label="Navegação principal"><div class="tabbar-in pad' + (cloudConfigured && auth.profile ? ' has-classroom' : '') + '">' + itens.map(function (i) {
       var ativo = ui.screen !== 'bitinho' && ui.tab === i[0];
       return '<button class="tab' + (ativo ? ' on' : '') + '" data-act="tab" data-t="' + i[0] + '"' + (ativo ? ' aria-current="page"' : '') + '><span class="pillbg">' + ic(i[2]) + '</span>' + i[1] + '</button>';
     }).join('') + '</div></nav>';
@@ -1160,6 +1398,7 @@
       case 'disciplinas': corpo = telaDisciplinas(); break;
       case 'trilha': corpo = telaTrilha(); break;
       case 'perfil': corpo = telaPerfil(); break;
+      case 'turma': corpo = telaTurma(); break;
       case 'bitinho': corpo = telaBitinho(); break;
       case 'apostila': corpo = telaApostila(); break;
       case 'praticar': corpo = telaPraticar(); cls += ' practice-screen'; semAbas = true; break;
@@ -1228,7 +1467,7 @@
     var ta = document.getElementById('resposta');
     if (ta) ta.addEventListener('input', function () { ui.lesson.texto = ta.value; var b = document.querySelector('[data-act="conferir"]'); if (b) b.disabled = !respostaCompleta(); });
     var nome = document.getElementById('nome');
-    if (nome) nome.addEventListener('input', function () { S.nome = nome.value; salvar(); });
+    if (nome) nome.addEventListener('input', function () { S.nome = nome.value; if (cloudConfigured && auth.profile) S.cloudProfilePending = true; salvar(); });
     if (nome) nome.addEventListener('keydown', function (e) { if (e.key === 'Enter') nome.blur(); });
     ['apelido', 'bio', 'nota'].forEach(function (id) { var field = document.getElementById(id); if (!field) return; field.addEventListener('input', function () { S[id] = field.value; salvar(); if (id === 'bio') { var count = document.getElementById('bioCount'), bio = document.querySelector('.profile-bio'); if (count) count.textContent = field.value.length; if (bio) bio.innerHTML = field.value ? esc(field.value).replace(/\n/g, '<br>') : '<span>Adicione uma bio para contar um pouco sobre você.</span>'; } else { var preview = document.querySelector(id === 'nota' ? '.profile-note-bubble' : '.profile-nickname'); if (preview) { preview.textContent = id === 'apelido' ? (field.value ? '@' + field.value : '') : field.value; preview.hidden = !field.value; } } }); });
     var foto=document.getElementById('fotoPerfil'); if(foto) foto.addEventListener('change',function(){var f=foto.files&&foto.files[0];if(!f)return;if(f.size>1500000){toast('Escolha uma imagem de até 1,5 MB.');return;}var rd=new FileReader();rd.onload=function(){S.foto=rd.result;salvar();render(null);};rd.readAsDataURL(f);});
@@ -1328,7 +1567,8 @@
     switch (a) {
       case 'abrirBitinho': secaoBitinho = 'acessorios'; skinErroId = ''; ir('bitinho', {}, 'fwd'); break;
       case 'bitinhoSurpresa': animarBitinho(true); break;
-      case 'tab': if (el.dataset.t === 'praticar') { praticaEstado.retorno = { screen: 'inicio', tab: 'inicio', scroll: 0 }; if (praticaEstado.codigos[praticaEstado.exercicio] !== undefined) praticaEstado.codigo = praticaEstado.codigos[praticaEstado.exercicio]; else praticaEstado.codigo = praticaAtual().exemplo; praticaEstado.diagnosticos = []; praticaEstado.resultado = null; } ir(el.dataset.t, {}, 'fade'); break;
+      case 'tab': if (el.dataset.t === 'turma') { abrirTurma(); break; } if (el.dataset.t === 'praticar') { praticaEstado.retorno = { screen: 'inicio', tab: 'inicio', scroll: 0 }; if (praticaEstado.codigos[praticaEstado.exercicio] !== undefined) praticaEstado.codigo = praticaEstado.codigos[praticaEstado.exercicio]; else praticaEstado.codigo = praticaAtual().exemplo; praticaEstado.diagnosticos = []; praticaEstado.resultado = null; } ir(el.dataset.t, {}, 'fade'); break;
+      case 'turmaAtualizar': carregarTurma().then(function () { if (ui.screen === 'turma') render(null); }); break;
       case 'bitinhoSecao': secaoBitinho = el.dataset.v; respostaSkinSel = null; feedbackSkin = null; skinErroId = ''; if (secaoBitinho === 'desafios') desafioSkinAtual = (DESAFIOS_SKIN.find(function (d) { return !S.desafiosBitinho[d.id]; }) || DESAFIOS_SKIN[0]).id; render('fade'); break;
       case 'skinEquipar': if (S.skinsBitinho[el.dataset.id]) { S.skinEquipada = el.dataset.id; skinErroId = ''; salvar(); render(null); toast('Look equipado no Bitinho! ✨'); } else { skinErroId = el.dataset.id; render(null); } break;
       case 'skinResposta': if (!S.desafiosBitinho[desafioSkinAtual]) { respostaSkinSel = parseInt(el.dataset.v, 10); feedbackSkin = null; render(null); } break;
@@ -1350,6 +1590,8 @@
       case 'praticaVoltar': voltarDaPratica(); break;
       case 'praticaVerificar': verificarPratica(); break;
       case 'praticaIA': revisarPraticaComIA(); break;
+      case 'praticaIAConfirmar': revisarPraticaComIA(true); break;
+      case 'praticaIACancelar': var avisoIA = document.getElementById('practice-ai-result'); if (avisoIA) { avisoIA.hidden = true; avisoIA.innerHTML = ''; } break;
       case 'praticaCopiarSugestao': var sugestaoEl = document.querySelector('.practice-suggestion pre'); if (sugestaoEl) copiarTexto(sugestaoEl.textContent); break;
       case 'praticaPrevia': executarPreviaHTML(); break;
       case 'praticaLimpar': praticaEstado.codigo = ''; praticaEstado.codigos[praticaEstado.exercicio] = ''; praticaEstado.diagnosticos = []; praticaEstado.resultado = null; render(null); var editorLimpo = document.getElementById('practice-editor'); if (editorLimpo) editorLimpo.focus(); break;
@@ -1379,7 +1621,10 @@
         var topico = el.closest('.apostila-topic'), painelTopico = topico && topico.querySelector('.topic-panel');
         if (topico && painelTopico) { var abrirTopico = !topico.classList.contains('open'); topico.classList.toggle('open', abrirTopico); painelTopico.classList.toggle('expanded', abrirTopico); el.setAttribute('aria-expanded', String(abrirTopico)); }
         break;
-      case 'sairConta': localStorage.removeItem('bitinho-session-v1'); location.reload(); break;
+      case 'sairConta':
+        if (cloudConfigured && cloudClient) cloudClient.auth.signOut().finally(function () { location.reload(); });
+        else { localStorage.removeItem('bitinho-session-v1'); location.reload(); }
+        break;
       case 'disc': ir('trilha', { disc: el.dataset.id }, 'fwd'); break;
       case 'voltar': ir('disciplinas', {}, 'back'); break;
       case 'trilha': ui.trilhaSel[el.dataset.d] = el.dataset.id; render(null); break;
@@ -1412,17 +1657,78 @@
     }
   });
 
+  APP.addEventListener('submit', async function (e) {
+    var form = e.target.closest('form[data-form]');
+    if (!form) return;
+    e.preventDefault();
+    if (!cloudClient || !auth.profile) { toast('Entre na sua conta online para usar as turmas.'); return; }
+    var data = new FormData(form), tipo = form.dataset.form, botao = form.querySelector('button[type="submit"]');
+    if (botao) { botao.disabled = true; botao.textContent = 'Salvando…'; }
+    try {
+      var result;
+      if (tipo === 'turmaCriar' && papelEquipe()) {
+        result = await cloudClient.from('classes').insert({ teacher_id: auth.profile.id, name: String(data.get('nome') || '').trim(), grade: String(data.get('serie') || '') });
+      } else if (tipo === 'turmaEntrar' && auth.profile.role === 'student') {
+        result = await cloudClient.rpc('join_class', { p_invite_code: String(data.get('codigo') || '').trim() });
+      } else if (tipo === 'atividadeCriar' && papelEquipe()) {
+        var prazo = String(data.get('prazo') || '');
+        result = await cloudClient.from('assignments').insert({ class_id: form.dataset.class, created_by: auth.profile.id, title: String(data.get('titulo') || '').trim(), instructions: String(data.get('orientacoes') || '').trim(), language: String(data.get('linguagem') || 'other'), published: data.get('publicada') === 'on', due_at: prazo ? new Date(prazo + 'T23:59:59').toISOString() : null });
+      } else if (tipo === 'atividadeEnviar' && auth.profile.role === 'student') {
+        result = await cloudClient.from('assignment_submissions').upsert({ assignment_id: form.dataset.assignment, student_id: auth.profile.id, answer: String(data.get('resposta') || '').trim() }, { onConflict: 'assignment_id,student_id' });
+      } else { throw new Error('Esta ação não está disponível para o seu perfil.'); }
+      if (result.error) throw result.error;
+      toast(tipo === 'turmaCriar' ? 'Turma criada!' : tipo === 'turmaEntrar' ? 'Você entrou na turma!' : tipo === 'atividadeCriar' ? 'Atividade salva.' : 'Atividade enviada ao professor.');
+      await carregarTurma();
+      if (ui.screen === 'turma') render(null);
+    } catch (error) {
+      var msg = String(error && (error.message || error.details) || '');
+      if (/série|serie|grade/i.test(msg)) toast('A série da sua conta precisa corresponder à série da turma.');
+      else if (/código|codigo|invite/i.test(msg)) toast('Confira o código da turma e tente novamente.');
+      else if (/policy|permission|denied|row-level/i.test(msg)) toast('Seu perfil não tem permissão para esta ação. Confira o papel no Supabase.');
+      else toast(msg.length < 150 ? msg : 'Não consegui salvar agora. Confira a conexão e tente novamente.');
+      if (botao) { botao.disabled = false; botao.textContent = tipo === 'turmaCriar' ? 'Criar turma' : tipo === 'turmaEntrar' ? 'Entrar na turma' : tipo === 'atividadeCriar' ? 'Salvar atividade' : 'Enviar atividade'; }
+    }
+  });
+
   function telaAuth() {
-    APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">APRENDA UM POUQUINHO TODO DIA</span><h1 class="title-xl">Bitinho</h1><p>Programação e computador sem complicação.</p></section><form class="auth-card" id="authForm"><h2>' + (auth.mode === 'cadastro' ? 'Crie sua conta' : 'Entre no Bitinho') + '</h2>' + (auth.mode === 'cadastro' ? '<label>Seu nome<input name="nome" required maxlength="20"></label><label>Série do Ensino Médio<select name="anoEscolar" required><option value="">Selecione sua série</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label>' : '') + '<label>E-mail<input name="email" type="email" required pattern="[A-Za-z0-9._%+-]+@gmail[.]com" title="Use um endereço terminado em @gmail.com" autocomplete="email"></label><label>Senha<input name="senha" type="password" required minlength="6"></label><button class="btn primary" type="submit">' + (auth.mode === 'cadastro' ? 'Criar conta' : 'Entrar') + '</button><button class="linkbtn" id="trocarAuth" type="button">' + (auth.mode === 'cadastro' ? 'Já tenho conta · Entrar' : 'Criar uma conta') + '</button><small>Conta local: dados salvos somente neste aparelho.</small></form><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
+    if (!cloudConfigured && !localAuthAllowed) {
+      APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">BITINHO ONLINE</span><h1 class="title-xl">Quase pronto!</h1><p>Esta versão ainda precisa ser conectada ao serviço de contas.</p></section><section class="auth-card"><h2>Login online não configurado</h2><p>O acesso de demonstração funciona somente no computador local. Para entrar nesta versão, a equipe precisa conectar o Supabase ao Bitinho.</p></section><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
+      return;
+    }
+    APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">APRENDA UM POUQUINHO TODO DIA</span><h1 class="title-xl">Bitinho</h1><p>Programação e computador sem complicação.</p></section><form class="auth-card" id="authForm"><h2>' + (auth.mode === 'cadastro' ? 'Crie sua conta' : 'Entre no Bitinho') + '</h2>' + (auth.mode === 'cadastro' ? '<label>Seu nome<input name="nome" required maxlength="20"></label><label>Série do Ensino Médio<select name="anoEscolar" required><option value="">Selecione sua série</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label>' : '') + '<label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="senha" type="password" required minlength="6"></label><button class="btn primary" type="submit">' + (auth.mode === 'cadastro' ? 'Criar conta' : 'Entrar') + '</button><button class="linkbtn" id="trocarAuth" type="button">' + (auth.mode === 'cadastro' ? 'Já tenho conta · Entrar' : 'Criar uma conta') + '</button><small>' + (cloudConfigured ? 'Conta online: use seu e-mail e senha do Bitinho.' : 'Modo local de desenvolvimento: os dados ficam somente neste aparelho.') + '</small></form><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
     document.getElementById('trocarAuth').onclick = function () { auth.mode = auth.mode === 'login' ? 'cadastro' : 'login'; telaAuth(); };
-    document.getElementById('authForm').onsubmit = function (e) {
+    document.getElementById('authForm').onsubmit = async function (e) {
       e.preventDefault();
-      var f = new FormData(e.target), email = String(f.get('email')).trim().toLowerCase(), senha = String(f.get('senha')), anoEscolar = String(f.get('anoEscolar') || ''), u = users();
-      if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(email)) { toast('Use um e-mail válido terminado em @gmail.com.'); return; }
+      var f = new FormData(e.target), email = String(f.get('email')).trim().toLowerCase(), senha = String(f.get('senha')), nome = String(f.get('nome') || '').trim() || 'Aprendiz', anoEscolar = String(f.get('anoEscolar') || ''), u = users();
       if (auth.mode === 'cadastro' && ['1-medio', '2-medio', '3-medio'].indexOf(anoEscolar) < 0) { toast('Selecione sua série do Ensino Médio.'); return; }
+      if (cloudConfigured) {
+        try {
+        var state = await (window.BITINHO_CLOUD_READY || Promise.resolve(cloudState));
+        cloudClient = state.client;
+        if (!cloudClient) { toast('A conta online não carregou. Confira a conexão e a configuração do Supabase.'); return; }
+        if (auth.mode === 'cadastro') {
+          var cadastroCloud = await cloudClient.auth.signUp({ email: email, password: senha, options: { data: { display_name: nome, grade: anoEscolar } } });
+          if (cadastroCloud.error) { toast(mensagemErroAuth(cadastroCloud.error)); return; }
+          if (!cadastroCloud.data.session) {
+            auth.mode = 'login'; telaAuth();
+            toast('Conta criada. Confira seu e-mail para confirmar e depois entre no Bitinho.');
+            return;
+          }
+          await abrirSessaoCloud(cadastroCloud.data.session);
+          return;
+        }
+        var loginCloud = await cloudClient.auth.signInWithPassword({ email: email, password: senha });
+        if (loginCloud.error) { toast(mensagemErroAuth(loginCloud.error)); return; }
+        await abrirSessaoCloud(loginCloud.data.session);
+        return;
+        } catch (error) {
+          toast(mensagemErroAuth(error));
+          return;
+        }
+      }
       if (auth.mode === 'cadastro') {
         if (u[email]) { toast('Já existe uma conta com esse e-mail.'); return; }
-        u[email] = { senha: senha, nome: String(f.get('nome')).trim() || 'Aprendiz', anoEscolar: anoEscolar };
+        u[email] = { senha: senha, nome: nome, anoEscolar: anoEscolar };
         localStorage.setItem(USERS_KEY, JSON.stringify(u)); auth.user = email; localStorage.setItem('bitinho-session-v1', email);
         S = estadoDemo(); S.nome = u[email].nome; S.anoEscolar = anoEscolar; S.xp = 0; S.streak = 0; S.melhor = 0; S.diasEstudo = 0; S.ultimoDia = ''; S.concluidas = {}; salvar();
       } else {
@@ -1432,7 +1738,61 @@
       render('fade');
     };
   }
-  if(!auth.user||!users()[auth.user]){auth.user='';telaAuth();}else{S=carregar();render('fade');}
+  function mensagemErroAuth(error) {
+    var message = String((error && error.message) || '');
+    if (/invalid login credentials/i.test(message)) return 'E-mail ou senha incorretos.';
+    if (/email not confirmed/i.test(message)) return 'Confirme seu e-mail antes de entrar.';
+    if (/failed to fetch|network/i.test(message)) return 'Sem conexão com o servidor. Tente novamente.';
+    return 'Não foi possível entrar. Confira os dados ou tente novamente mais tarde.';
+  }
+  async function abrirSessaoCloud(session) {
+    if (!session || !session.user) { auth.user = ''; telaAuth(); return; }
+    var resultado = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at').eq('id', session.user.id).maybeSingle();
+    if (resultado.error || !resultado.data) {
+      await cloudClient.auth.signOut(); auth.user = ''; auth.profile = null; telaAuth();
+      toast('Não consegui carregar seu perfil. Peça ajuda ao administrador do Bitinho.');
+      return;
+    }
+    auth.user = resultado.data.id;
+    auth.storageKey = String(session.user.email || '').trim().toLowerCase() || resultado.data.id;
+    auth.profile = resultado.data;
+    try { var acessoAtualizado = await cloudClient.rpc('touch_last_seen'); if (!acessoAtualizado.error && acessoAtualizado.data) auth.profile.last_seen_at = acessoAtualizado.data; } catch (_) { /* painel de atividade é opcional durante a configuração */ }
+    S = carregar();
+    if (!S.cloudProfilePending) S.nome = resultado.data.display_name || S.nome;
+    S.anoEscolar = resultado.data.grade || S.anoEscolar;
+    if (resultado.data.role === 'student') {
+      try {
+        var progressoCloud = await cloudClient.from('lesson_progress').select('lesson_id,completed,stars,xp').eq('student_id', resultado.data.id);
+        if (progressoCloud.error) throw progressoCloud.error;
+        (progressoCloud.data || []).forEach(function (item) {
+          if (!item.completed || !LIC[item.lesson_id]) return;
+          var atual = S.concluidas[item.lesson_id] || {};
+          S.concluidas[item.lesson_id] = {
+            estrelas: Math.max(Number(atual.estrelas) || 0, Number(item.stars) || 0),
+            xp: Math.max(Number(atual.xp) || 0, Number(item.xp) || 0)
+          };
+        });
+      } catch (_) {
+        toast('Entrei na sua conta, mas não consegui atualizar o progresso online agora.');
+      }
+    }
+    salvar(); render('fade');
+  }
+  async function iniciarAuthCloud() {
+    var state = await (window.BITINHO_CLOUD_READY || Promise.resolve(cloudState));
+    cloudClient = state.client;
+    if (!cloudClient) {
+      auth.user = ''; telaAuth();
+      toast(state.error === 'config' ? 'Falta preencher a URL e a chave pública do Supabase.' : 'Não consegui carregar a conta online. Confira sua conexão.');
+      return;
+    }
+    var resultado = await cloudClient.auth.getSession();
+    if (resultado.error) { auth.user = ''; telaAuth(); toast('Não consegui conferir sua sessão online. Tente novamente.'); return; }
+    if (resultado.data.session) await abrirSessaoCloud(resultado.data.session);
+    else { auth.user = ''; telaAuth(); }
+  }
+  if (cloudConfigured) iniciarAuthCloud().catch(function () { auth.user = ''; telaAuth(); toast('Não consegui conectar ao Bitinho online. Confira sua internet.'); });
+  else if(!localAuthAllowed || !auth.user || !users()[auth.user]){auth.user='';telaAuth();}else{S=carregar();render('fade');}
 })();
 
 

@@ -14,6 +14,7 @@ window.BITINHO.disciplinas.push({
     {
       id: 'html',
       nome: 'HTML do zero',
+      series: ['1-medio'],
       modulos: [
         {
           id: 'html-m1',
@@ -250,6 +251,7 @@ window.BITINHO.disciplinas.push({
     {
       id: 'python',
       nome: 'Python para iniciantes',
+      series: ['2-medio'],
       modulos: [
         {
           id: 'py-m1',

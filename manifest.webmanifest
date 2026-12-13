@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "Bitinho · Aprenda um pouquinho todo dia",
+  "short_name": "Bitinho",
+  "description": "Trilhas e exercícios de programação para aprender passo a passo.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#100d18",
+  "theme_color": "#6a3df0",
+  "icons": [
+    {
+      "src": "assets/bitinho-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

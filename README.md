@@ -28,7 +28,7 @@ A versão atual aparece discretamente no canto inferior do app. Ao preparar cada
 
 ## Apostila
 
-Cada linguagem (HTML e Python) tem 15 capítulos: cinco básicos, cinco intermediários e cinco avançados, gerados a partir de `conteudoApostila` em `app.js`. Cada capítulo traz Explicação, Exemplo (código com notas ligadas às linhas e etapas), Passo a passo, Dicas e cuidados, Revisão e mapa mental. Os capítulos avançados estão ligados às lições práticas 5–9 de HTML e 7–11 de Python. Para acrescentar entrada/saída e erros comuns a um capítulo, adicione uma entrada em `extrasApostila` com a chave `lang-b1`, `lang-i1` ou `lang-a1` (avançado). O progresso de leitura fica em `S.apostila`; capítulos avançados liberam acessórios próprios do Bitinho.
+Cada linguagem (HTML e Python) tem 15 capítulos: cinco básicos, cinco intermediários e cinco avançados, gerados a partir de `conteudoApostila` em `app.js`. Cada capítulo traz Explicação, Exemplo (código com notas ligadas às linhas e etapas), Passo a passo, Dicas e cuidados e Revisão. Os capítulos avançados estão ligados às lições práticas 5–9 de HTML e 7–11 de Python. Para acrescentar entrada/saída e erros comuns a um capítulo, adicione uma entrada em `extrasApostila` com a chave `lang-b1`, `lang-i1` ou `lang-a1` (avançado). O progresso de leitura fica em `S.apostila`; capítulos avançados liberam acessórios próprios do Bitinho.
 
 ## Tipos de exercício
 
@@ -53,6 +53,48 @@ Cada linguagem (HTML e Python) tem 15 capítulos: cinco básicos, cinco intermed
 ## Para virar app nativo
 
 A lógica de conteúdo (`content/*.js`) é dados puros e pode ser reaproveitada em React Native ou Flutter, ou empacotada com Capacitor.
+
+## Versão 1.3.19
+
+Quando o Supabase estiver configurado, capítulos concluídos depois do login online e estrelas podem ser sincronizados entre dispositivos e ficam disponíveis para o professor acompanhar. A sincronização tenta novamente quando a conexão retorna. O histórico antigo do modo local não é enviado automaticamente. Pontos, sequência, acessórios e outras preferências ainda ficam locais.
+
+## Versão 1.3.20
+
+As trilhas de HTML e Python são filtradas pela série selecionada no perfil (HTML no 1º ano e Python no 2º ano). Prática, apostila, retomada e progresso por disciplina acompanham esse filtro. Pascalzinho e Canva aparecem como trilhas em preparação; ainda é necessário adicionar suas aulas e conteúdos.
+
+## Versão 1.3.21
+
+Foi adicionada uma área online de turma: professores e desenvolvedores podem criar turmas e atividades, consultar entregas e acompanhar lições concluídas; alunos podem entrar com convite e enviar atividades. A equipe desenvolvedora pode ver os alunos cadastrados, último acesso ao app e lições concluídas. Convites são retornados por uma função restrita à equipe, sem leitura direta pela conta do aluno. A revisão de código pode usar uma função serverless autenticada, com cota de 12 revisões por hora no banco. Ela exige configuração de uma API compatível com Chat Completions no servidor.
+
+Na primeira revisão online de cada sessão, o aluno recebe um aviso de que o código será enviado ao serviço de IA configurado e pode cancelar. A revisão guiada local não envia o código para fora do aparelho.
+
+## Versão 1.3.22
+
+O cadastro local de demonstração só funciona em `localhost`, `127.0.0.1`, `::1` ou quando o HTML é aberto diretamente no computador. Fora desses endereços, a autenticação real do Supabase precisa estar configurada; assim, uma publicação sem backend não apresenta um login local como se fosse uma conta online.
+
+## Versão 1.3.23
+
+As atividades mostram o prazo de entrega. Depois do prazo, o formulário para novos envios é substituído por uma mensagem de encerramento; entregas já realizadas continuam disponíveis para consulta.
+
+## Versão 1.3.24
+
+A migração inicial concede aos clientes somente as colunas públicas da turma; o código de convite e o identificador do professor não podem ser consultados diretamente por alunos. Os convites são fornecidos por uma função restrita à equipe.
+
+## Versão 1.3.25
+
+O nome do perfil é sincronizado com o Supabase depois de uma pausa na digitação. Se a pessoa ficar sem conexão, a alteração permanece na fila local e é enviada quando a conexão volta.
+
+## Versão 1.3.26
+
+O painel da turma e a visão dos desenvolvedores mostram quantas lições cada aluno concluiu e a data relativa da última conclusão sincronizada.
+
+## Versão 1.3.18
+
+O cadastro e o login agora podem usar Supabase Auth quando `supabase/config.js` contém a URL do projeto e a chave publicável. Sem essa configuração, o app continua no modo local de desenvolvimento. O perfil online carrega nome, série e papel da tabela `profiles`. A biblioteca é carregada pela internet quando o modo online está configurado.
+
+## Versão 1.3.17
+
+O projeto ganhou manifesto, ícone e service worker para instalação como PWA. Os arquivos estáticos essenciais podem abrir sem conexão depois da primeira visita. Para instalar, o site precisa ser servido por HTTPS (ou localhost); isso não substitui a conta online nem a conexão ao Supabase.
 
 ## Versão 1.3.16
 

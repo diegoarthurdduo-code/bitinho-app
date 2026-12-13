@@ -10,6 +10,7 @@ window.BITINHO.disciplinas.push({
     {
       id: 'ia-pedidos',
       nome: 'Primeiros pedidos',
+      series: ['1-medio', '2-medio', '3-medio'],
       modulos: [
         {
           id: 'ia-m1',

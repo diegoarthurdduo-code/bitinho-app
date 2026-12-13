@@ -10,6 +10,7 @@ window.BITINHO.disciplinas.push({
     {
       id: 'computador',
       nome: 'Computador sem medo',
+      series: ['1-medio', '2-medio', '3-medio'],
       modulos: [
         {
           id: 'inf-m1',
