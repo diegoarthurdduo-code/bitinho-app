@@ -88,6 +88,10 @@ O nome do perfil é sincronizado com o Supabase depois de uma pausa na digitaç�
 
 O painel da turma e a visão dos desenvolvedores mostram quantas lições cada aluno concluiu e a data relativa da última conclusão sincronizada.
 
+## Versão 1.3.27
+
+A confirmação de e-mail retorna ao endereço publicado do Bitinho, conclui a entrada automaticamente quando o provedor cria uma sessão e permite reenviar o link quando a conta ainda não foi confirmada.
+
 ## Versão 1.3.18
 
 O cadastro e o login agora podem usar Supabase Auth quando `supabase/config.js` contém a URL do projeto e a chave publicável. Sem essa configuração, o app continua no modo local de desenvolvimento. O perfil online carrega nome, série e papel da tabela `profiles`. A biblioteca é carregada pela internet quando o modo online está configurado.

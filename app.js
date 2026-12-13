@@ -10,7 +10,9 @@
   var cloudConfigured = !!cloudState.configured;
   var cloudClient = cloudState.client || null;
   var localAuthAllowed = location.protocol === 'file:' || ['localhost', '127.0.0.1', '::1', '[::1]'].indexOf(location.hostname) >= 0;
-  var auth = { mode: 'login', user: cloudConfigured || !localAuthAllowed ? '' : (localStorage.getItem('bitinho-session-v1') || ''), storageKey: '', profile: null };
+  var auth = { mode: 'login', user: cloudConfigured || !localAuthAllowed ? '' : (localStorage.getItem('bitinho-session-v1') || ''), storageKey: '', profile: null, pendingConfirmationEmail: '' };
+  var openingSessionFor = '';
+  var authListenerReady = false;
   function users() { try { return JSON.parse(localStorage.getItem(USERS_KEY) || '{}'); } catch (_) { return {}; } }
   function dataKey() { return KEY + ':' + (auth.storageKey || auth.user || 'guest'); }
 
@@ -1197,7 +1199,7 @@
       '<div class="setrow"><span class="l">Aparência</span><div class="mini-seg">' + [['auto', 'Auto'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(function (x) { return '<button class="' + (c.tema === x[0] ? 'on' : '') + '" data-act="tema" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="setrow"><span class="l">Visual da plataforma<small>Compare iPhone e Android</small></span><div class="mini-seg">' + [['ios', 'iOS'], ['android', 'Android']].map(function (x) { return '<button class="' + (c.plataforma === x[0] ? 'on' : '') + '" data-act="plat" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '</div></div>';
-    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.26</span><p>O painel da turma agora mostra quantas lições cada aluno concluiu e quando foi a última conclusão sincronizada.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">Pontos, sequência e personalização ainda ficam salvos neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.26</p></div>'
+    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.27</span><p>A confirmação de e-mail agora retorna ao Bitinho, conclui a entrada automaticamente e permite reenviar o link quando ele expira.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">Pontos, sequência e personalização ainda ficam salvos neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.27</p></div>'
     return h;
   }
 
@@ -1695,8 +1697,22 @@
       APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">BITINHO ONLINE</span><h1 class="title-xl">Quase pronto!</h1><p>Esta versão ainda precisa ser conectada ao serviço de contas.</p></section><section class="auth-card"><h2>Login online não configurado</h2><p>O acesso de demonstração funciona somente no computador local. Para entrar nesta versão, a equipe precisa conectar o Supabase ao Bitinho.</p></section><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
       return;
     }
-    APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">APRENDA UM POUQUINHO TODO DIA</span><h1 class="title-xl">Bitinho</h1><p>Programação e computador sem complicação.</p></section><form class="auth-card" id="authForm"><h2>' + (auth.mode === 'cadastro' ? 'Crie sua conta' : 'Entre no Bitinho') + '</h2>' + (auth.mode === 'cadastro' ? '<label>Seu nome<input name="nome" required maxlength="20"></label><label>Série do Ensino Médio<select name="anoEscolar" required><option value="">Selecione sua série</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label>' : '') + '<label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="senha" type="password" required minlength="6"></label><button class="btn primary" type="submit">' + (auth.mode === 'cadastro' ? 'Criar conta' : 'Entrar') + '</button><button class="linkbtn" id="trocarAuth" type="button">' + (auth.mode === 'cadastro' ? 'Já tenho conta · Entrar' : 'Criar uma conta') + '</button><small>' + (cloudConfigured ? 'Conta online: use seu e-mail e senha do Bitinho.' : 'Modo local de desenvolvimento: os dados ficam somente neste aparelho.') + '</small></form><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
-    document.getElementById('trocarAuth').onclick = function () { auth.mode = auth.mode === 'login' ? 'cadastro' : 'login'; telaAuth(); };
+    var avisoConfirmacao = auth.mode === 'login' && auth.pendingConfirmationEmail ? '<aside class="auth-confirm-box" role="status"><strong>Confirme seu e-mail</strong><span>Enviamos um link para <b>' + esc(auth.pendingConfirmationEmail) + '</b>. Abra-o no mesmo navegador para concluir e entrar.</span><button class="auth-confirm-btn" id="reenviarConfirmacao" type="button">Enviar outro link</button></aside>' : '';
+    var emailPreenchido = auth.mode === 'login' && auth.pendingConfirmationEmail ? ' value="' + esc(auth.pendingConfirmationEmail) + '"' : '';
+    APP.innerHTML = '<main class="auth-screen"><section class="auth-brand">' + mascote('feliz',72) + '<span class="eyebrow">APRENDA UM POUQUINHO TODO DIA</span><h1 class="title-xl">Bitinho</h1><p>Programação e computador sem complicação.</p></section><form class="auth-card" id="authForm"><h2>' + (auth.mode === 'cadastro' ? 'Crie sua conta' : 'Entre no Bitinho') + '</h2>' + avisoConfirmacao + (auth.mode === 'cadastro' ? '<label>Seu nome<input name="nome" required maxlength="20"></label><label>Série do Ensino Médio<select name="anoEscolar" required><option value="">Selecione sua série</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label>' : '') + '<label>E-mail<input name="email" type="email" required autocomplete="email"' + emailPreenchido + '></label><label>Senha<input name="senha" type="password" required minlength="6"></label><button class="btn primary" type="submit">' + (auth.mode === 'cadastro' ? 'Criar conta' : 'Entrar') + '</button><button class="linkbtn" id="trocarAuth" type="button">' + (auth.mode === 'cadastro' ? 'Já tenho conta · Entrar' : 'Criar uma conta') + '</button><small>' + (cloudConfigured ? 'Conta online: use seu e-mail e senha do Bitinho.' : 'Modo local de desenvolvimento: os dados ficam somente neste aparelho.') + '</small></form><footer class="auth-credit"><span>Desenvolvido por</span><picture><source srcset="assets/codexa-logo-dark.png" media="(prefers-color-scheme: dark)"><img src="assets/codexa-logo.png" alt="Codexa"></picture></footer></main>';
+    document.getElementById('trocarAuth').onclick = function () { auth.mode = auth.mode === 'login' ? 'cadastro' : 'login'; auth.pendingConfirmationEmail = ''; telaAuth(); };
+    var reenviarConfirmacao = document.getElementById('reenviarConfirmacao');
+    if (reenviarConfirmacao) reenviarConfirmacao.onclick = async function () {
+      reenviarConfirmacao.disabled = true;
+      try {
+        var stateEmail = await (window.BITINHO_CLOUD_READY || Promise.resolve(cloudState));
+        if (!stateEmail.client) throw new Error('auth offline');
+        var reenvio = await stateEmail.client.auth.resend({ type: 'signup', email: auth.pendingConfirmationEmail, options: { emailRedirectTo: window.location.origin + '/' } });
+        if (reenvio.error) throw reenvio.error;
+        toast('Pronto! Enviamos outro link. Confira também a caixa de spam.');
+      } catch (_) { toast('Não consegui reenviar agora. Confira o e-mail e tente novamente em alguns minutos.'); }
+      finally { reenviarConfirmacao.disabled = false; }
+    };
     document.getElementById('authForm').onsubmit = async function (e) {
       e.preventDefault();
       var f = new FormData(e.target), email = String(f.get('email')).trim().toLowerCase(), senha = String(f.get('senha')), nome = String(f.get('nome') || '').trim() || 'Aprendiz', anoEscolar = String(f.get('anoEscolar') || ''), u = users();
@@ -1707,18 +1723,21 @@
         cloudClient = state.client;
         if (!cloudClient) { toast('A conta online não carregou. Confira a conexão e a configuração do Supabase.'); return; }
         if (auth.mode === 'cadastro') {
-          var cadastroCloud = await cloudClient.auth.signUp({ email: email, password: senha, options: { data: { display_name: nome, grade: anoEscolar } } });
+          var cadastroCloud = await cloudClient.auth.signUp({ email: email, password: senha, options: { emailRedirectTo: window.location.origin + '/', data: { display_name: nome, grade: anoEscolar } } });
           if (cadastroCloud.error) { toast(mensagemErroAuth(cadastroCloud.error)); return; }
           if (!cadastroCloud.data.session) {
-            auth.mode = 'login'; telaAuth();
-            toast('Conta criada. Confira seu e-mail para confirmar e depois entre no Bitinho.');
+            auth.mode = 'login'; auth.pendingConfirmationEmail = email; telaAuth();
+            toast('Conta criada. Abra o link enviado ao seu e-mail para confirmar e entrar.');
             return;
           }
           await abrirSessaoCloud(cadastroCloud.data.session);
           return;
         }
         var loginCloud = await cloudClient.auth.signInWithPassword({ email: email, password: senha });
-        if (loginCloud.error) { toast(mensagemErroAuth(loginCloud.error)); return; }
+        if (loginCloud.error) {
+          if (/email not confirmed/i.test(String(loginCloud.error.message || ''))) { auth.pendingConfirmationEmail = email; telaAuth(); }
+          toast(mensagemErroAuth(loginCloud.error)); return;
+        }
         await abrirSessaoCloud(loginCloud.data.session);
         return;
         } catch (error) {
@@ -1741,12 +1760,16 @@
   function mensagemErroAuth(error) {
     var message = String((error && error.message) || '');
     if (/invalid login credentials/i.test(message)) return 'E-mail ou senha incorretos.';
-    if (/email not confirmed/i.test(message)) return 'Confirme seu e-mail antes de entrar.';
+    if (/email not confirmed/i.test(message)) return 'Esse e-mail ainda não foi confirmado. Use o botão para enviar um novo link.';
     if (/failed to fetch|network/i.test(message)) return 'Sem conexão com o servidor. Tente novamente.';
     return 'Não foi possível entrar. Confira os dados ou tente novamente mais tarde.';
   }
   async function abrirSessaoCloud(session) {
     if (!session || !session.user) { auth.user = ''; telaAuth(); return; }
+    if (auth.profile && auth.profile.id === session.user.id) return;
+    if (openingSessionFor === session.user.id) return;
+    openingSessionFor = session.user.id;
+    try {
     var resultado = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at').eq('id', session.user.id).maybeSingle();
     if (resultado.error || !resultado.data) {
       await cloudClient.auth.signOut(); auth.user = ''; auth.profile = null; telaAuth();
@@ -1776,7 +1799,9 @@
         toast('Entrei na sua conta, mas não consegui atualizar o progresso online agora.');
       }
     }
+    auth.pendingConfirmationEmail = '';
     salvar(); render('fade');
+    } finally { openingSessionFor = ''; }
   }
   async function iniciarAuthCloud() {
     var state = await (window.BITINHO_CLOUD_READY || Promise.resolve(cloudState));
@@ -1785,6 +1810,14 @@
       auth.user = ''; telaAuth();
       toast(state.error === 'config' ? 'Falta preencher a URL e a chave pública do Supabase.' : 'Não consegui carregar a conta online. Confira sua conexão.');
       return;
+    }
+    if (!authListenerReady) {
+      authListenerReady = true;
+      cloudClient.auth.onAuthStateChange(function (event, session) {
+        if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
+          setTimeout(function () { abrirSessaoCloud(session).catch(function () { auth.user = ''; telaAuth(); toast('Não consegui concluir seu acesso. Tente entrar novamente.'); }); }, 0);
+        }
+      });
     }
     var resultado = await cloudClient.auth.getSession();
     if (resultado.error) { auth.user = ''; telaAuth(); toast('Não consegui conferir sua sessão online. Tente novamente.'); return; }
