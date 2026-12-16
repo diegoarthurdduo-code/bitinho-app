@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bitinho-static-v1.3.27';
+const CACHE_NAME = 'bitinho-static-v1.3.29';
 const APP_FILES = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './content/programacao.js', './content/informatica.js', './content/ia.js',

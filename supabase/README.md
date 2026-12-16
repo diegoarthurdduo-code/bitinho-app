@@ -45,6 +45,7 @@ O endpoint de revisão por IA também precisa das variáveis secretas listadas m
 - No painel do projeto, abra SQL Editor → New query.
 - Copie e execute `migrations/001_cloud_foundation.sql`.
 - Em outra consulta, execute `migrations/002_ai_review_quota.sql`. Ela cria a cota segura da IA, entrega os convites só à equipe e remove o acesso direto dos clientes à coluna de convite.
+- Para publicar a versão 1.3.29, execute também `migrations/003_profile_avatars.sql`. Ela cria os campos de avatar, o bucket privado de fotos e as políticas para que professores vejam somente as fotos dos alunos das próprias turmas; desenvolvedores podem ver os perfis da plataforma.
 
 ## O que a migração prepara
 
@@ -62,7 +63,7 @@ O endpoint de revisão por IA também precisa das variáveis secretas listadas m
 
 No painel Supabase, abra Table Editor e confirme as tabelas `profiles`, `classes`, `class_memberships`, `assignments`, `assignment_submissions` e `lesson_progress`. Confirme que Row Level Security está ligado em todas. A tabela privada que guarda a cota de IA não deve aparecer como acessível pelo navegador.
 
-Depois, me diga apenas: “projeto Supabase criado e as duas migrações foram aplicadas”. Não cole senha, chave service role, chave secreta ou credenciais aqui. A ligação do cadastro/login, sincronização dos capítulos e área de turma já estão preparadas no app. Em seguida, configure URL e chave publicável em `supabase/config.js` e ajuste no Supabase a URL permitida para confirmação de e-mail.
+Depois, me diga apenas: “projeto Supabase criado e as migrações foram aplicadas”. Não cole senha, chave service role, chave secreta ou credenciais aqui. A ligação do cadastro/login, sincronização dos capítulos e área de turma já estão preparadas no app. Em seguida, configure URL e chave publicável em `supabase/config.js` e ajuste no Supabase a URL permitida para confirmação de e-mail.
 
 ## Definir quem é professor ou desenvolvedor
 

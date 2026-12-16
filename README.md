@@ -92,6 +92,16 @@ O painel da turma e a visão dos desenvolvedores mostram quantas lições cada a
 
 A confirmação de e-mail retorna ao endereço publicado do Bitinho, conclui a entrada automaticamente quando o provedor cria uma sessão e permite reenviar o link quando a conta ainda não foi confirmada.
 
+## Versão 1.3.29
+
+O perfil permite enviar uma foto que é reduzida para 512 × 512 e guardada no bucket privado `avatars` do Supabase. Alunos podem escolher uma inicial de A a Z e uma cor de fundo. A foto e as escolhas aparecem na tela inicial, no perfil e nas listas do professor/desenvolvedor, respeitando o acesso do próprio aluno, do professor da turma e da equipe desenvolvedora.
+
+Antes de publicar esta versão, aplique `supabase/migrations/003_profile_avatars.sql` no SQL Editor do Supabase. A migração adiciona os campos do avatar, cria o bucket privado e suas políticas de acesso. Novas fotos ficam sincronizadas na conta; fotos antigas que estavam somente no armazenamento local precisam ser selecionadas novamente para subir ao Supabase.
+
+## Versão 1.3.28
+
+O cadastro e o reenvio de confirmação mostram orientações quando o servidor de e-mail do projeto bloqueia destinatários externos ou atinge o limite de envios.
+
 ## Versão 1.3.18
 
 O cadastro e o login agora podem usar Supabase Auth quando `supabase/config.js` contém a URL do projeto e a chave publicável. Sem essa configuração, o app continua no modo local de desenvolvimento. O perfil online carrega nome, série e papel da tabela `profiles`. A biblioteca é carregada pela internet quando o modo online está configurado.

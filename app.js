@@ -11,6 +11,8 @@
   var cloudClient = cloudState.client || null;
   var localAuthAllowed = location.protocol === 'file:' || ['localhost', '127.0.0.1', '::1', '[::1]'].indexOf(location.hostname) >= 0;
   var auth = { mode: 'login', user: cloudConfigured || !localAuthAllowed ? '' : (localStorage.getItem('bitinho-session-v1') || ''), storageKey: '', profile: null, pendingConfirmationEmail: '' };
+  var avatarUrlAtual = '';
+  var avatarCores = ['#6a3df0', '#ed6a5a', '#e5a323', '#1c9b79', '#3478d4', '#d34e8b', '#344054', '#8b5cf6'];
   var openingSessionFor = '';
   var authListenerReady = false;
   function users() { try { return JSON.parse(localStorage.getItem(USERS_KEY) || '{}'); } catch (_) { return {}; } }
@@ -43,6 +45,8 @@
       apelido: '',
       bio: '',
       nota: '',
+      avatarLetter: '',
+      avatarColor: '#6a3df0',
       xp: 70,
       streak: 3,
       melhor: 3,
@@ -66,6 +70,8 @@
     s.apelido = s.apelido || '';
     s.bio = s.bio || '';
     s.nota = s.nota || '';
+    s.avatarLetter = /^[A-Z]$/.test(s.avatarLetter || '') ? s.avatarLetter : '';
+    s.avatarColor = avatarCores.indexOf(s.avatarColor) >= 0 ? s.avatarColor : '#6a3df0';
     s.anoEscolar = s.anoEscolar || '';
     s.skinsBitinho = Object.assign({ classico: true }, s.skinsBitinho || {});
     s.desafiosBitinho = s.desafiosBitinho || {};
@@ -104,10 +110,12 @@
     cloudProfileSaving = true;
     var nomeAtual = String(S.nome || '').trim().slice(0, 60) || 'Aprendiz';
     try {
-      var resultadoNome = await cloudClient.from('profiles').update({ display_name: nomeAtual }).eq('id', auth.profile.id);
+      var resultadoNome = await cloudClient.from('profiles').update({ display_name: nomeAtual, avatar_letter: S.avatarLetter || null, avatar_color: S.avatarColor }).eq('id', auth.profile.id);
       if (resultadoNome.error) throw resultadoNome.error;
       S.cloudProfilePending = (String(S.nome || '').trim().slice(0, 60) || 'Aprendiz') !== nomeAtual;
       auth.profile.display_name = nomeAtual;
+      auth.profile.avatar_letter = S.avatarLetter || null;
+      auth.profile.avatar_color = S.avatarColor;
       cloudProfileAvisado = false;
       try { localStorage.setItem(dataKey(), JSON.stringify(S)); } catch (e) { /* permanece na memória */ }
     } catch (_) {
@@ -175,6 +183,90 @@
   function bar(pct, from) { return '<div class="bar"><i style="width:' + pct + '%;--from:' + (from || 0) + '%"></i></div>'; }
   function saudacao() { var h = new Date().getHours(); return h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
   function nivel() { return Math.floor(S.xp / 100) + 1; }
+  function letraAvatar(perfil) {
+    var escolhida = perfil && perfil.avatar_letter;
+    return /^[A-Z]$/.test(escolhida || '') ? escolhida : String((perfil && perfil.display_name) || S.nome || 'A').trim().slice(0, 1).toUpperCase() || 'A';
+  }
+  function corAvatar(perfil) {
+    var cor = perfil && perfil.avatar_color;
+    return avatarCores.indexOf(cor) >= 0 ? cor : '#6a3df0';
+  }
+  function fotoPerfilAtual() { return avatarUrlAtual || (S.foto && /^data:image\//i.test(S.foto) ? S.foto : ''); }
+  function avatarHTML(perfil, classe) {
+    perfil = perfil || {};
+    var foto = perfil.avatar_url || (perfil.id && auth.profile && perfil.id === auth.profile.id ? fotoPerfilAtual() : '');
+    var style = ' style="--avatar-bg:' + corAvatar(perfil) + '"';
+    return '<span class="' + esc(classe || 'classroom-avatar') + (foto ? ' has-photo' : '') + '"' + style + '>' + (foto ? '<img src="' + esc(foto) + '" alt="Foto de ' + esc(perfil.display_name || 'aluno') + '" loading="lazy">' : '<span aria-hidden="true">' + esc(letraAvatar(perfil)) + '</span>') + '</span>';
+  }
+  function avatarPerfilProprio() {
+    return Object.assign({}, auth.profile || {}, { display_name: S.nome || 'Aprendiz', avatar_letter: S.avatarLetter || null, avatar_color: S.avatarColor, avatar_url: fotoPerfilAtual() });
+  }
+  async function assinarFotosPerfis(perfis) {
+    var caminhos = (perfis || []).map(function (p) { return p.avatar_path; }).filter(Boolean);
+    if (!cloudClient || !caminhos.length) return;
+    try {
+      var resposta = await cloudClient.storage.from('avatars').createSignedUrls(caminhos, 3600);
+      if (resposta.error) throw resposta.error;
+      (resposta.data || []).forEach(function (item) {
+        var perfil = (perfis || []).find(function (p) { return p.avatar_path === item.path; });
+        if (perfil && item.signedUrl) perfil.avatar_url = item.signedUrl;
+      });
+    } catch (_) { /* o painel continua mostrando a inicial se a foto não puder carregar */ }
+  }
+  function prepararFotoUpload(arquivo) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(arquivo), img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var lado = Math.min(img.naturalWidth, img.naturalHeight, 512), x = (img.naturalWidth - lado) / 2, y = (img.naturalHeight - lado) / 2, canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 512;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) { reject(new Error('Não consegui preparar essa imagem.')); return; }
+        ctx.drawImage(img, x, y, lado, lado, 0, 0, 512, 512);
+        canvas.toBlob(function (blob) { if (blob) resolve(blob); else reject(new Error('Formato de imagem não compatível. Tente JPG ou PNG.')); }, 'image/jpeg', .84);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Não consegui abrir essa foto. Tente uma imagem JPG ou PNG.')); };
+      img.src = url;
+    });
+  }
+  async function salvarFotoPerfil(arquivo) {
+    if (!arquivo || arquivo.size > 10000000) { toast('Escolha uma foto com até 10 MB.'); return; }
+    try {
+      var blob = await prepararFotoUpload(arquivo);
+      if (!cloudClient || !auth.profile) {
+        var localData = await new Promise(function (resolve, reject) { var rd = new FileReader(); rd.onload = function () { resolve(rd.result); }; rd.onerror = reject; rd.readAsDataURL(blob); });
+        S.foto = localData; salvar(); render(null); toast('Foto salva neste aparelho. Entre na conta online para sincronizar.'); return;
+      }
+      var caminhoAnterior = auth.profile.avatar_path || '';
+      var caminho = auth.profile.id + '/' + Date.now() + '.jpg';
+      var envio = await cloudClient.storage.from('avatars').upload(caminho, blob, { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
+      if (envio.error) throw envio.error;
+      var atualizacao = await cloudClient.from('profiles').update({ avatar_path: caminho }).eq('id', auth.profile.id);
+      if (atualizacao.error) { await cloudClient.storage.from('avatars').remove([caminho]); throw atualizacao.error; }
+      auth.profile.avatar_path = caminho;
+      S.foto = '';
+      var assinatura = await cloudClient.storage.from('avatars').createSignedUrl(caminho, 3600);
+      avatarUrlAtual = assinatura.error ? '' : assinatura.data.signedUrl;
+      if (caminhoAnterior) cloudClient.storage.from('avatars').remove([caminhoAnterior]).then(function () {});
+      salvar(); render(null); toast('Foto salva no perfil e sincronizada com sua conta.');
+    } catch (erro) {
+      var mensagem = String(erro && erro.message || '');
+      toast(/bucket|not found/i.test(mensagem) ? 'O armazenamento de fotos ainda precisa ser ativado pelo administrador do Supabase.' : /policy|permission|denied|row-level/i.test(mensagem) ? 'As permissões de foto ainda não foram ativadas no Supabase.' : 'Não consegui salvar a foto agora. Confira sua conexão e tente novamente.');
+    }
+  }
+  async function removerFotoPerfil() {
+    if (!cloudClient || !auth.profile) { S.foto = ''; salvar(); render(null); return; }
+    try {
+      var caminho = auth.profile.avatar_path;
+      if (caminho) {
+        var atualizacao = await cloudClient.from('profiles').update({ avatar_path: null }).eq('id', auth.profile.id);
+        if (atualizacao.error) throw atualizacao.error;
+        auth.profile.avatar_path = null;
+        await cloudClient.storage.from('avatars').remove([caminho]);
+      }
+      avatarUrlAtual = ''; S.foto = ''; salvar(); render(null); toast('Foto removida. Seu avatar com letra continua salvo.');
+    } catch (_) { toast('Não consegui remover a foto agora. Confira a conexão e tente novamente.'); }
+  }
 
   /* ---------- Ícones ---------- */
   var P = {
@@ -400,23 +492,25 @@
             if (rmem.error) throw rmem.error; memberships = rmem.data || [];
             var studentIds = Array.from(new Set(memberships.map(function (x) { return x.student_id; })));
             if (papel === 'developer') {
-              var rAllProfiles = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
+              var rAllProfiles = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at,avatar_path,avatar_letter,avatar_color').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
               if (rAllProfiles.error) throw rAllProfiles.error;
               profiles = rAllProfiles.data || [];
               studentIds = profiles.filter(function (p) { return p.role === 'student'; }).map(function (p) { return p.id; });
             }
             if (studentIds.length) {
-              if (papel !== 'developer') { var rp = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').in('id', studentIds); if (rp.error) throw rp.error; profiles = rp.data || []; }
+              if (papel !== 'developer') { var rp = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at,avatar_path,avatar_letter,avatar_color').in('id', studentIds); if (rp.error) throw rp.error; profiles = rp.data || []; }
               var rprog = await cloudClient.from('lesson_progress').select('student_id,completed,stars,updated_at').in('student_id', studentIds); if (rprog.error) throw rprog.error; progress = rprog.data || [];
             }
           }
+          await assinarFotosPerfis(profiles);
           var assignIds = assignments.map(function (x) { return x.id; });
           if (assignIds.length) { var rs = await cloudClient.from('assignment_submissions').select('assignment_id,student_id,answer,submitted_at').in('assignment_id', assignIds); if (rs.error) throw rs.error; submissions = rs.data || []; }
         }
         if (papel === 'developer' && !ids.length) {
-          var rPerfisAdmin = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
+          var rPerfisAdmin = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,created_at,avatar_path,avatar_letter,avatar_color').order('last_seen_at', { ascending: false, nullsFirst: false }).limit(1000);
           if (rPerfisAdmin.error) throw rPerfisAdmin.error;
           profiles = rPerfisAdmin.data || [];
+          await assinarFotosPerfis(profiles);
           var alunosAdmin = profiles.filter(function (p) { return p.role === 'student'; }).map(function (p) { return p.id; });
           if (alunosAdmin.length) { var rProgressoAdmin = await cloudClient.from('lesson_progress').select('student_id,completed,stars,updated_at').in('student_id', alunosAdmin); if (rProgressoAdmin.error) throw rProgressoAdmin.error; progress = rProgressoAdmin.data || []; }
         }
@@ -531,7 +625,7 @@
     if (turmaDados.erro) h += '<div class="pad"><div class="classroom-alert">' + esc(turmaDados.erro) + '<button class="btn soft" data-act="turmaAtualizar">Tentar novamente</button></div></div>';
     if (auth.profile.role === 'developer') {
       var alunosAdmin = turmaDados.profiles.filter(function (p) { return p.role === 'student'; }), ativosRecentes = alunosAdmin.filter(function (p) { return p.last_seen_at && Date.now() - new Date(p.last_seen_at).getTime() < 7 * 86400000; }).length;
-      h += '<section class="pad developer-overview"><span class="eyebrow">VISÃO DOS DESENVOLVEDORES</span><h2 class="title-md">Atividade da plataforma</h2><div class="developer-stats"><div><strong>' + alunosAdmin.length + '</strong><small>alunos cadastrados</small></div><div><strong>' + ativosRecentes + '</strong><small>acessaram nos últimos 7 dias</small></div><div><strong>' + turmaDados.classes.length + '</strong><small>turmas criadas</small></div></div><details class="developer-student-list"><summary>Ver alunos e último acesso (' + Math.min(100, alunosAdmin.length) + (alunosAdmin.length > 100 ? ' de ' + alunosAdmin.length : '') + ')</summary><div class="classroom-students">' + alunosAdmin.slice(0, 100).map(function (aluno) { var progressoAdmin = turmaDados.progress.filter(function (p) { return p.student_id === aluno.id && p.completed; }); return '<div class="classroom-student"><span class="classroom-avatar">' + esc((aluno.display_name || 'A').slice(0, 1).toUpperCase()) + '</span><span><strong>' + esc(aluno.display_name || 'Aluno') + ' · ' + esc(aluno.grade === '1-medio' ? '1ª série' : aluno.grade === '2-medio' ? '2ª série' : aluno.grade === '3-medio' ? '3ª série' : 'série não informada') + '</strong><small>' + progressoAdmin.length + ' lições · ' + esc(dataAcesso(aluno.last_seen_at)) + ' · ' + esc(dataUltimaLicao(progressoAdmin)) + '</small></span></div>'; }).join('') + '</div></details></section>';
+      h += '<section class="pad developer-overview"><span class="eyebrow">VISÃO DOS DESENVOLVEDORES</span><h2 class="title-md">Atividade da plataforma</h2><div class="developer-stats"><div><strong>' + alunosAdmin.length + '</strong><small>alunos cadastrados</small></div><div><strong>' + ativosRecentes + '</strong><small>acessaram nos últimos 7 dias</small></div><div><strong>' + turmaDados.classes.length + '</strong><small>turmas criadas</small></div></div><details class="developer-student-list"><summary>Ver alunos e último acesso (' + Math.min(100, alunosAdmin.length) + (alunosAdmin.length > 100 ? ' de ' + alunosAdmin.length : '') + ')</summary><div class="classroom-students">' + alunosAdmin.slice(0, 100).map(function (aluno) { var progressoAdmin = turmaDados.progress.filter(function (p) { return p.student_id === aluno.id && p.completed; }); return '<div class="classroom-student">' + avatarHTML(aluno, 'classroom-avatar') + '<span><strong>' + esc(aluno.display_name || 'Aluno') + ' · ' + esc(aluno.grade === '1-medio' ? '1ª série' : aluno.grade === '2-medio' ? '2ª série' : aluno.grade === '3-medio' ? '3ª série' : 'série não informada') + '</strong><small>' + progressoAdmin.length + ' lições · ' + esc(dataAcesso(aluno.last_seen_at)) + ' · ' + esc(dataUltimaLicao(progressoAdmin)) + '</small></span></div>'; }).join('') + '</div></details></section>';
     }
     if (!professor) h += '<section class="pad classroom-join"><form data-form="turmaEntrar"><div><span class="eyebrow">CÓDIGO DE CONVITE</span><h2 class="title-md">Entrar em uma turma</h2><p class="muted">Peça o código ao seu professor.</p></div><label class="classroom-field"><span>Código da turma</span><input name="codigo" required maxlength="24" autocomplete="off" placeholder="Ex.: A1B2C3D4"></label><button class="btn primary" type="submit">Entrar na turma</button></form></section>';
     if (professor) h += '<section class="pad classroom-create"><form data-form="turmaCriar"><div><span class="eyebrow">NOVA TURMA</span><h2 class="title-md">Criar uma turma</h2></div><label class="classroom-field"><span>Nome da turma</span><input name="nome" required minlength="2" maxlength="80" placeholder="Ex.: Informática · 1º A"></label><label class="classroom-field"><span>Série</span><select name="serie" required><option value="">Selecione</option><option value="1-medio">1ª série</option><option value="2-medio">2ª série</option><option value="3-medio">3ª série</option></select></label><button class="btn primary" type="submit">Criar turma</button></form></section>';
@@ -542,7 +636,7 @@
       if (professor) {
         h += '<details class="classroom-roster"><summary>' + membros.length + ' aluno' + (membros.length === 1 ? '' : 's') + ' · ver acompanhamento</summary><div class="classroom-students">';
         if (!membros.length) h += '<p class="muted">Quando os alunos entrarem com o código, aparecerão aqui.</p>';
-        membros.forEach(function (membro) { var perfilAluno = turmaDados.profiles.find(function (p) { return p.id === membro.student_id; }) || {}, progressoAluno = turmaDados.progress.filter(function (p) { return p.student_id === membro.student_id && p.completed; }); h += '<div class="classroom-student"><span class="classroom-avatar">' + esc((perfilAluno.display_name || 'A').slice(0, 1).toUpperCase()) + '</span><span><strong>' + esc(perfilAluno.display_name || 'Aluno') + '</strong><small>' + progressoAluno.length + ' lição' + (progressoAluno.length === 1 ? '' : 'ões') + ' concluída' + (progressoAluno.length === 1 ? '' : 's') + ' · ' + esc(dataUltimaLicao(progressoAluno)) + '</small></span></div>'; });
+        membros.forEach(function (membro) { var perfilAluno = turmaDados.profiles.find(function (p) { return p.id === membro.student_id; }) || {}, progressoAluno = turmaDados.progress.filter(function (p) { return p.student_id === membro.student_id && p.completed; }); h += '<div class="classroom-student">' + avatarHTML(perfilAluno, 'classroom-avatar') + '<span><strong>' + esc(perfilAluno.display_name || 'Aluno') + '</strong><small>' + progressoAluno.length + ' lição' + (progressoAluno.length === 1 ? '' : 'ões') + ' concluída' + (progressoAluno.length === 1 ? '' : 's') + ' · ' + esc(dataUltimaLicao(progressoAluno)) + '</small></span></div>'; });
         h += '</div></details><details class="classroom-new-assignment"><summary>＋ Publicar uma atividade</summary><form data-form="atividadeCriar" data-class="' + esc(c.id) + '"><label class="classroom-field"><span>Título</span><input name="titulo" required minlength="2" maxlength="120" placeholder="Ex.: Minha primeira página"></label><label class="classroom-field"><span>Orientações</span><textarea name="orientacoes" rows="3" maxlength="4000" placeholder="Explique o que a turma deve fazer"></textarea></label><div class="classroom-form-row"><label class="classroom-field"><span>Área</span><select name="linguagem"><option value="html">HTML</option><option value="python">Python</option><option value="javascript">JavaScript</option><option value="pascal">Pascal</option><option value="canva">Canva</option><option value="other">Outra</option></select></label><label class="classroom-field"><span>Prazo (opcional)</span><input name="prazo" type="date"></label></div><label class="classroom-check"><input name="publicada" type="checkbox" checked> Publicar para os alunos desta turma</label><button class="btn primary" type="submit">Salvar atividade</button></form></details>';
       }
       var atividades = turmaDados.assignments.filter(function (a) { return a.class_id === c.id && (professor || a.published); });
@@ -564,7 +658,7 @@
 
   function telaInicio() {
     var alvo = alvoContinuar(), p = S.hojeQtd, meta = S.config.meta;
-    var bitinho = '<button type="button" class="home-mascot" data-act="abrirBitinho" aria-label="Personalizar o Bitinho" title="Personalizar o Bitinho"><span class="mascot-reaction-bubble" aria-hidden="true"></span><span class="mascot-sparkles" aria-hidden="true">✦　✧　✦</span>' + mascote('feliz', 74, S.skinEquipada) + '<span class="home-mascot-caption">Personalizar</span></button>';
+    var bitinho = '<div class="home-avatar-group"><button type="button" class="home-profile-avatar" data-act="tab" data-t="perfil" aria-label="Abrir meu perfil" title="Meu perfil">' + avatarHTML(avatarPerfilProprio(), 'home-avatar') + '</button><button type="button" class="home-mascot" data-act="abrirBitinho" aria-label="Personalizar o Bitinho" title="Personalizar o Bitinho"><span class="mascot-reaction-bubble" aria-hidden="true"></span><span class="mascot-sparkles" aria-hidden="true">✦　✧　✦</span>' + mascote('feliz', 74, S.skinEquipada) + '<span class="home-mascot-caption">Personalizar</span></button></div>';
     var h = '<header class="top pad home-header"><div class="stack"><span class="eyebrow">' + saudacao() + '</span><h1 class="title-xl">Olá, ' + esc(S.nome || 'Aprendiz') + '!</h1><p class="home-subtitle">Sua próxima conquista começa com um passo.</p></div>' + bitinho + '</header>';
     h += '<div class="chips pad home-metrics"><span class="pill fire">' + ic('flame') + S.streak + (S.streak === 1 ? ' dia' : ' dias') + '</span><span class="pill bolt">' + ic('bolt') + S.xp + ' pontos</span><span class="pill">' + ic('star') + 'Nível ' + nivel() + '</span></div>';
     var dicasPc = ['Use Ctrl + Z para desfazer uma ação que acabou de fazer. Funciona em muitos editores e aplicativos.','Faça cópias dos arquivos importantes em outro local ou na nuvem. Assim, um problema no computador não apaga tudo.','Antes de clicar num link recebido por mensagem, confira quem enviou e para onde o endereço realmente aponta.','Use nomes claros para arquivos e pastas. Exemplo: trabalho-historia-outubro.docx.'];
@@ -1183,8 +1277,12 @@
   function telaPerfil() {
     var xpNivel = S.xp % 100, ganhas = medalhasAtuais(), c = S.config;
     var concl = Object.keys(S.concluidas).length;
-    var h = '<header class="pad profile-head"><div class="profile-tools"><span class="profile-mark">BITINHO</span><label class="edit-profile">Editar foto<input id="fotoPerfil" type="file" accept="image/*" aria-label="Alterar foto de perfil"></label></div><div class="profile-hero"><label class="avatar avatar-upload profile-avatar" aria-label="Arraste para girar sua foto em 360 graus">' + (S.foto ? '<span class="spin-sides"><img class="spin-face spin-front" src="' + S.foto + '" alt="Foto de perfil"><img class="spin-face spin-back" src="' + S.foto + '" alt="" aria-hidden="true"></span>' : mascote('feliz',76, S.skinEquipada)) + '</label><span class="profile-spin-hint">Arraste para girar 360°</span><div class="profile-note-bubble"' + (S.nota ? '' : ' hidden') + '>' + esc(S.nota) + '</div><div class="profile-name-row"><input class="nameinput profile-name" id="nome" value="' + esc(S.nome) + '" maxlength="20" aria-label="Seu nome" autocomplete="off"><span class="profile-level-dot" title="Nível ' + nivel() + '">✦</span></div><p class="profile-nickname"' + (S.apelido ? '' : ' hidden') + '>@' + esc(S.apelido) + '</p><p class="profile-bio">' + (S.bio ? esc(S.bio).replace(/\n/g, '<br>') : '<span>Adicione uma bio para contar um pouco sobre você.</span>') + '</p></div></header>';
-    h += '<section class="pad profile-editor"><div class="section-h"><h2 class="title-md">Sobre você</h2><span class="small muted">Personalize seu perfil</span></div><label class="profile-field"><span>Apelido</span><input id="apelido" value="' + esc(S.apelido) + '" maxlength="24" placeholder="Como quer ser chamado?" autocomplete="off"></label><label class="profile-field"><span>Bio</span><textarea id="bio" maxlength="160" rows="3" placeholder="Conte um pouco sobre você...">' + esc(S.bio) + '</textarea><small><span id="bioCount">' + S.bio.length + '</span>/160</small></label><label class="profile-field"><span>Nota temporária</span><input id="nota" value="' + esc(S.nota) + '" maxlength="32" placeholder="Ex.: estudando HTML hoje ✨" autocomplete="off"><small>Aparece ao lado da sua foto.</small></label></section>';
+    var foto = fotoPerfilAtual(), temFoto = !!foto || !!(auth.profile && auth.profile.avatar_path), letra = letraAvatar({ avatar_letter: S.avatarLetter, display_name: S.nome }), cores = avatarCores.map(function (cor) { return '<button type="button" class="avatar-color' + (S.avatarColor === cor ? ' selected' : '') + '" style="--avatar-swatch:' + cor + '" data-act="avatarCor" data-v="' + cor + '" aria-label="Escolher fundo ' + cor + '" aria-pressed="' + (S.avatarColor === cor) + '"></button>'; }).join('');
+    var alfabeto = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(function (l) { return '<button type="button" class="avatar-letter-option' + (letra === l && !foto ? ' selected' : '') + '" style="--avatar-bg:' + S.avatarColor + '" data-act="avatarLetra" data-v="' + l + '" aria-label="Avatar com a letra ' + l + '" aria-pressed="' + (letra === l && !foto) + '">' + l + '</button>'; }).join('');
+    var visualFoto = foto ? '<span class="spin-sides"><img class="spin-face spin-front" src="' + esc(foto) + '" alt="Foto de perfil"><img class="spin-face spin-back" src="' + esc(foto) + '" alt="" aria-hidden="true"></span>' : '<span class="profile-avatar-letter" style="--avatar-bg:' + S.avatarColor + '">' + esc(letra) + '</span>';
+    var h = '<header class="pad profile-head"><div class="profile-tools"><span class="profile-mark">BITINHO</span><label class="edit-profile">Escolher foto<input id="fotoPerfil" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Escolher foto de perfil"></label></div><div class="profile-hero"><span class="avatar profile-avatar" style="--avatar-bg:' + S.avatarColor + '" aria-label="Avatar de ' + esc(S.nome) + '">' + visualFoto + '</span><span class="profile-spin-hint">Sua foto aparece no seu perfil e para a equipe da turma.</span><div class="profile-note-bubble"' + (S.nota ? '' : ' hidden') + '>' + esc(S.nota) + '</div><div class="profile-name-row"><input class="nameinput profile-name" id="nome" value="' + esc(S.nome) + '" maxlength="20" aria-label="Seu nome" autocomplete="off"><span class="profile-level-dot" title="Nível ' + nivel() + '">✦</span></div><p class="profile-nickname"' + (S.apelido ? '' : ' hidden') + '>@' + esc(S.apelido) + '</p><p class="profile-bio">' + (S.bio ? esc(S.bio).replace(/\n/g, '<br>') : '<span>Adicione uma bio para contar um pouco sobre você.</span>') + '</p></div></header>';
+    h += '<section class="pad profile-editor avatar-editor"><div class="section-h"><div><span class="eyebrow">SEU AVATAR</span><h2 class="title-md">Escolha uma letra e uma cor</h2></div></div><p class="small muted">A letra e o fundo ficam salvos na sua conta. Se escolher uma foto, ela aparece no lugar da letra.</p><div class="avatar-letter-grid" role="group" aria-label="Escolha uma letra para o avatar">' + alfabeto + '</div><div class="avatar-color-row" role="group" aria-label="Escolha uma cor de fundo"><span>Cor do fundo</span>' + cores + '</div>' + (temFoto ? '<button type="button" class="linkbtn avatar-remove" data-act="avatarRemover">Remover foto e usar a letra</button>' : '') + '</section>';
+    h += '<section class="pad profile-editor"><div class="section-h"><h2 class="title-md">Sobre você</h2><span class="small muted">Personalize seu perfil</span></div><label class="profile-field"><span>Apelido</span><input id="apelido" value="' + esc(S.apelido) + '" maxlength="24" placeholder="Como quer ser chamado?" autocomplete="off"></label><label class="profile-field"><span>Bio</span><textarea id="bio" maxlength="160" rows="3" placeholder="Conte um pouco sobre você...">' + esc(S.bio) + '</textarea><small><span id="bioCount">' + S.bio.length + '</span>/160</small></label><label class="profile-field"><span>Nota temporária</span><input id="nota" value="' + esc(S.nota) + '" maxlength="32" placeholder="Ex.: estudando HTML hoje ✨" autocomplete="off"><small>Aparece no seu perfil.</small></label></section>';
     h += '<div class="pad"><button class="btn soft" data-act="abrirApostila">Abrir Apostila de Python e HTML</button></div>';
     h += '<div class="pad"><div class="card level"><div class="row"><span>Nível ' + nivel() + '</span><span class="muted">' + xpNivel + '/100 pontos</span></div>' + bar(xpNivel) + '<span class="small muted">Faltam ' + (100 - xpNivel) + ' pontos para o nível ' + (nivel() + 1) + '.</span></div></div>';
     h += '<div class="pad grid2"><div class="stat">' + ic('flame') + '<div><b>' + S.streak + '</b><span>sequência atual</span></div></div><div class="stat">' + ic('calendar') + '<div><b>' + S.diasEstudo + '</b><span>dias estudados</span></div></div><div class="stat">' + ic('bolt') + '<div><b>' + S.xp + '</b><span>pontos</span></div></div><div class="stat">' + ic('check') + '<div><b>' + concl + '</b><span>lições concluídas</span></div></div></div>';
@@ -1199,7 +1297,7 @@
       '<div class="setrow"><span class="l">Aparência</span><div class="mini-seg">' + [['auto', 'Auto'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(function (x) { return '<button class="' + (c.tema === x[0] ? 'on' : '') + '" data-act="tema" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="setrow"><span class="l">Visual da plataforma<small>Compare iPhone e Android</small></span><div class="mini-seg">' + [['ios', 'iOS'], ['android', 'Android']].map(function (x) { return '<button class="' + (c.plataforma === x[0] ? 'on' : '') + '" data-act="plat" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       '</div></div>';
-    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.27</span><p>A confirmação de e-mail agora retorna ao Bitinho, conclui a entrada automaticamente e permite reenviar o link quando ele expira.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">Pontos, sequência e personalização ainda ficam salvos neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.27</p></div>'
+    h += '<div class="pad profile-release-area"><details class="release-notes"><summary><span>✨</span><span><strong>Novidades do app</strong><small>Veja o que mudou nesta versão</small></span></summary><div class="release-notes-body"><span class="release-version">Versão 1.3.29</span><p>Fotos de perfil e avatares com letras e cores podem ser salvos na conta e aparecem no acompanhamento da equipe.</p></div></details><button class="linkbtn" data-act="sairConta">Sair da conta</button><button class="linkbtn" data-act="reiniciar">Reiniciar dados de demonstração</button><p class="foot-note">A foto sincroniza na conta online; no modo demonstração, ela fica neste aparelho.</p><p class="profile-version" aria-label="Versão do app">v1.3.29</p></div>'
     return h;
   }
 
@@ -1472,7 +1570,7 @@
     if (nome) nome.addEventListener('input', function () { S.nome = nome.value; if (cloudConfigured && auth.profile) S.cloudProfilePending = true; salvar(); });
     if (nome) nome.addEventListener('keydown', function (e) { if (e.key === 'Enter') nome.blur(); });
     ['apelido', 'bio', 'nota'].forEach(function (id) { var field = document.getElementById(id); if (!field) return; field.addEventListener('input', function () { S[id] = field.value; salvar(); if (id === 'bio') { var count = document.getElementById('bioCount'), bio = document.querySelector('.profile-bio'); if (count) count.textContent = field.value.length; if (bio) bio.innerHTML = field.value ? esc(field.value).replace(/\n/g, '<br>') : '<span>Adicione uma bio para contar um pouco sobre você.</span>'; } else { var preview = document.querySelector(id === 'nota' ? '.profile-note-bubble' : '.profile-nickname'); if (preview) { preview.textContent = id === 'apelido' ? (field.value ? '@' + field.value : '') : field.value; preview.hidden = !field.value; } } }); });
-    var foto=document.getElementById('fotoPerfil'); if(foto) foto.addEventListener('change',function(){var f=foto.files&&foto.files[0];if(!f)return;if(f.size>1500000){toast('Escolha uma imagem de até 1,5 MB.');return;}var rd=new FileReader();rd.onload=function(){S.foto=rd.result;salvar();render(null);};rd.readAsDataURL(f);});
+    var foto=document.getElementById('fotoPerfil'); if(foto) foto.addEventListener('change',function(){var f=foto.files&&foto.files[0];if(!f)return;salvarFotoPerfil(f);foto.value='';});
     var avatar3d = document.querySelector('.profile-avatar');
     if (avatar3d) {
       avatar3d.addEventListener('contextmenu', function (e) {
@@ -1502,7 +1600,7 @@
           viewer.setAttribute('role', 'dialog');
           viewer.setAttribute('aria-modal', 'true');
           viewer.setAttribute('aria-label', 'Visualizar foto de perfil');
-          viewer.innerHTML = '<button type="button" class="photo-viewer-close" aria-label="Fechar">×</button>' + (S.foto ? '<img src="' + S.foto + '" alt="Foto de perfil ampliada">' : '<div class="photo-viewer-mascot">' + mascote('feliz', 180, S.skinEquipada) + '</div>');
+          viewer.innerHTML = '<button type="button" class="photo-viewer-close" aria-label="Fechar">×</button>' + (fotoPerfilAtual() ? '<img src="' + esc(fotoPerfilAtual()) + '" alt="Foto de perfil ampliada">' : '<div class="photo-viewer-mascot">' + mascote('feliz', 180, S.skinEquipada) + '</div>');
           document.body.appendChild(viewer);
           function fecharViewer() { viewer.remove(); document.removeEventListener('keydown', teclaViewer); }
           function teclaViewer(keyEvent) { if (keyEvent.key === 'Escape') fecharViewer(); }
@@ -1627,6 +1725,13 @@
         if (cloudConfigured && cloudClient) cloudClient.auth.signOut().finally(function () { location.reload(); });
         else { localStorage.removeItem('bitinho-session-v1'); location.reload(); }
         break;
+      case 'avatarLetra':
+        if (/^[A-Z]$/.test(el.dataset.v || '')) { S.avatarLetter = el.dataset.v; if (auth.profile) { auth.profile.avatar_letter = S.avatarLetter; S.cloudProfilePending = true; } salvar(); render(null); }
+        break;
+      case 'avatarCor':
+        if (avatarCores.indexOf(el.dataset.v) >= 0) { S.avatarColor = el.dataset.v; if (auth.profile) { auth.profile.avatar_color = S.avatarColor; S.cloudProfilePending = true; } salvar(); render(null); }
+        break;
+      case 'avatarRemover': removerFotoPerfil(); break;
       case 'disc': ir('trilha', { disc: el.dataset.id }, 'fwd'); break;
       case 'voltar': ir('disciplinas', {}, 'back'); break;
       case 'trilha': ui.trilhaSel[el.dataset.d] = el.dataset.id; render(null); break;
@@ -1710,7 +1815,7 @@
         var reenvio = await stateEmail.client.auth.resend({ type: 'signup', email: auth.pendingConfirmationEmail, options: { emailRedirectTo: window.location.origin + '/' } });
         if (reenvio.error) throw reenvio.error;
         toast('Pronto! Enviamos outro link. Confira também a caixa de spam.');
-      } catch (_) { toast('Não consegui reenviar agora. Confira o e-mail e tente novamente em alguns minutos.'); }
+      } catch (error) { toast(mensagemErroAuth(error)); }
       finally { reenviarConfirmacao.disabled = false; }
     };
     document.getElementById('authForm').onsubmit = async function (e) {
@@ -1759,6 +1864,11 @@
   }
   function mensagemErroAuth(error) {
     var message = String((error && error.message) || '');
+    var code = String((error && error.code) || '');
+    if (/email_address_not_authorized|email address not authorized/i.test(message + ' ' + code)) return 'O envio do Bitinho ainda não está configurado para esse endereço. A equipe precisa conectar um serviço de e-mail no Supabase.';
+    if (/over_email_send_rate_limit|email rate limit exceeded/i.test(message + ' ' + code)) return 'O limite de e-mails de confirmação foi atingido. Aguarde ou configure um serviço de e-mail próprio no Supabase.';
+    if (/over_request_rate_limit|rate limit exceeded/i.test(message + ' ' + code)) return 'Houve muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
+    if (/user already registered|already registered/i.test(message)) return 'Esse e-mail já tem uma conta. Entre nela e, se necessário, reenvie a confirmação.';
     if (/invalid login credentials/i.test(message)) return 'E-mail ou senha incorretos.';
     if (/email not confirmed/i.test(message)) return 'Esse e-mail ainda não foi confirmado. Use o botão para enviar um novo link.';
     if (/failed to fetch|network/i.test(message)) return 'Sem conexão com o servidor. Tente novamente.';
@@ -1770,7 +1880,7 @@
     if (openingSessionFor === session.user.id) return;
     openingSessionFor = session.user.id;
     try {
-    var resultado = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at').eq('id', session.user.id).maybeSingle();
+    var resultado = await cloudClient.from('profiles').select('id,display_name,grade,role,last_seen_at,avatar_path,avatar_letter,avatar_color').eq('id', session.user.id).maybeSingle();
     if (resultado.error || !resultado.data) {
       await cloudClient.auth.signOut(); auth.user = ''; auth.profile = null; telaAuth();
       toast('Não consegui carregar seu perfil. Peça ajuda ao administrador do Bitinho.');
@@ -1779,9 +1889,15 @@
     auth.user = resultado.data.id;
     auth.storageKey = String(session.user.email || '').trim().toLowerCase() || resultado.data.id;
     auth.profile = resultado.data;
+    avatarUrlAtual = '';
+    if (resultado.data.avatar_path) {
+      try { var avatarAssinado = await cloudClient.storage.from('avatars').createSignedUrl(resultado.data.avatar_path, 3600); if (!avatarAssinado.error) avatarUrlAtual = avatarAssinado.data.signedUrl; } catch (_) { /* a inicial segue como alternativa */ }
+    }
     try { var acessoAtualizado = await cloudClient.rpc('touch_last_seen'); if (!acessoAtualizado.error && acessoAtualizado.data) auth.profile.last_seen_at = acessoAtualizado.data; } catch (_) { /* painel de atividade é opcional durante a configuração */ }
     S = carregar();
     if (!S.cloudProfilePending) S.nome = resultado.data.display_name || S.nome;
+    if (!S.cloudProfilePending) { S.avatarLetter = /^[A-Z]$/.test(resultado.data.avatar_letter || '') ? resultado.data.avatar_letter : ''; S.avatarColor = avatarCores.indexOf(resultado.data.avatar_color) >= 0 ? resultado.data.avatar_color : '#6a3df0'; }
+    if (resultado.data.avatar_path) S.foto = '';
     S.anoEscolar = resultado.data.grade || S.anoEscolar;
     if (resultado.data.role === 'student') {
       try {
