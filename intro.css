@@ -1,0 +1,38 @@
+.intro { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; padding: calc(24px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom)); overflow-y: auto; text-align: center; color: var(--fg); background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 28%, var(--bg)), var(--bg) 70%); transition: opacity .45s ease; }
+.intro.saindo { opacity: 0; pointer-events: none; }
+.intro-splash { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; overflow: hidden; background: var(--bg); transition: opacity .4s ease, visibility .4s; }
+.splash-linha { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; }
+.splash-nome { font: italic 800 42px/1 var(--font-display); color: var(--fg); opacity: 0; }
+.splash-bit { width: 56px; height: 56px; }
+.splash-bit svg { display: block; width: 100%; height: 100%; }
+.splash-onda { position: absolute; width: 56px; height: 56px; border-radius: 34%; opacity: 0; background: linear-gradient(160deg, #8d6bff, #6a3df0 50%, #4a22c2); }
+.intro-palco { margin: auto; display: grid; justify-items: center; gap: 24px; max-width: 340px; pointer-events: none; }
+.intro-mascote { padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; width: 168px; height: 168px; opacity: 0; transform: scale(.96); transition: opacity .4s ease, transform .5s cubic-bezier(.2, 1.6, .4, 1); }
+.intro-texto { min-height: 118px; }
+.intro h1 { margin: 0 0 10px; font: 800 30px/1.15 var(--font-display); }
+.intro p { margin: 0; color: var(--muted); font-size: 17px; line-height: 1.5; }
+.intro-rodape { display: grid; justify-items: center; gap: 14px; width: 100%; max-width: 340px; }
+.intro-texto, .intro-rodape, .intro-pular { opacity: 0; visibility: hidden; transition: opacity .4s ease, visibility .4s; }
+.intro.pronta .intro-splash { opacity: 0; visibility: hidden; pointer-events: none; }
+.intro.pronta .intro-mascote { opacity: 1; transform: none; }
+.intro.pronta .intro-texto, .intro.pronta .intro-rodape, .intro.pronta .intro-pular { opacity: 1; visibility: visible; }
+.intro-pular { position: absolute; z-index: 1; top: calc(14px + env(safe-area-inset-top)); right: 16px; padding: 10px; border: 0; background: none; color: var(--muted); font: 700 14px var(--font-display); cursor: pointer; }
+.intro-pontos { display: flex; gap: 6px; }
+.intro-pontos i { width: 8px; height: 8px; border-radius: 8px; background: var(--line); transition: width .25s ease; }
+.intro-pontos i.ativo { width: 24px; background: var(--accent); }
+.intro-avancar { position: relative; width: 100%; padding: 16px; border: 0; border-radius: 16px; background: var(--accent); color: var(--accent-ink); font: 800 17px var(--font-display); cursor: pointer; }
+.intro-credito { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; padding: 6px 14px; border-radius: 999px; background: #fff; box-shadow: 0 2px 10px rgba(14, 11, 22, .08); color: #5a5270; font: 600 12px/1 var(--font-body); }
+.intro-credito img { display: block; height: 28px; width: auto; }
+
+.intro { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.intro-mascote circle { transition: transform .15s ease-out; }
+.intro-balao { min-height: 36px; margin-bottom: -16px; padding: 8px 16px; border-radius: 18px; background: var(--accent); color: var(--accent-ink); font: 700 15px var(--font-display); opacity: 0; transform: translateY(8px) scale(.8); transition: opacity .2s, transform .3s cubic-bezier(.2, 1.6, .4, 1); }
+.intro-balao.visivel { opacity: 1; transform: none; }
+.intro-faisca { position: fixed; z-index: 2; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }
+.intro-avancar:active { transform: scale(.96); }
+
+/* Movimento reduzido: o splash aparece só com um esmaecimento, sem giro nem onda. */
+.intro.calma .splash-nome { opacity: 1; }
+.intro.calma .splash-linha { animation: splash-surgir 1s ease both; }
+@keyframes splash-surgir { from { opacity: 0; } }
+.splash-logo { position: absolute; z-index: 2; bottom: calc(28px + env(safe-area-inset-bottom)); height: 84px; width: auto; padding: 12px 20px; border-radius: 20px; background: #fff; box-shadow: 0 6px 24px rgba(14, 11, 22, .10); }

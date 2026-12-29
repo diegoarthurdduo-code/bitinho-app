@@ -1619,3 +1619,12 @@ button:not(:disabled):active { transform: scale(.985); }
 @keyframes avatarBackdropIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes avatarDrawerIn { from { opacity: .6; transform: translateX(28px); } to { opacity: 1; transform: translateX(0); } }
 @media (max-width: 560px) { .avatar-drawer { width: 100%; padding-inline: 18px; border-left: 0; } }
+
+/* Saída dos programas no console de prática. */
+.practice-preview.open { max-height: 350px; }
+.practice-stdin-label { display: block; padding: 8px 12px 4px; color: #6b607b; background: #f5f2fc; font-size: 11px; font-weight: 700; }
+.practice-stdin { display: block; width: 100%; min-height: 48px; max-height: 90px; resize: vertical; padding: 8px 12px; border: 0; border-top: 1px solid #e5def1; outline: 0; color: #231b33; background: #fff; font: 12px/1.5 var(--font-mono); }
+.practice-output { max-height: 190px; overflow: auto; margin: 0; padding: 12px; color: #d5f5e6; background: #111820; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); }
+.practice-output.has-error { color: #ffd0d9; }
+.practice-preview iframe[hidden], .practice-output[hidden], .practice-stdin[hidden], .practice-stdin-label[hidden] { display: none; }
+@media (max-height: 700px) { .practice-preview.open { max-height: 230px; } .practice-output { max-height: 115px; } }

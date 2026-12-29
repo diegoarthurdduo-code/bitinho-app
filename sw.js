@@ -1,6 +1,6 @@
-const CACHE_NAME = 'bitinho-static-v1.3.30';
+const CACHE_NAME = 'bitinho-static-v1.3.36';
 const APP_FILES = [
-  './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
+  './', './index.html', './styles.css', './app.js', './intro.js', './intro.css', './manifest.webmanifest',
   './content/programacao.js', './content/informatica.js', './content/ia.js',
   './supabase/config.js', './supabase/bootstrap.js',
   './assets/bitinho-icon.svg', './assets/codexa-logo.png', './assets/codexa-logo-dark.png'

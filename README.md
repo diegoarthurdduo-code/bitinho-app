@@ -178,6 +178,22 @@ Os cards das skins do Bitinho agora têm fundos mais coloridos, brilho e animaç
 
 A tela inicial conta com fundo interativo e reações do Bitinho. O mascote continua visível mesmo quando há uma foto de perfil, que fica na aba Perfil. A aba **Cantinho do Bitinho** reúne 20 visuais que são desbloqueados ao concluir capítulos de HTML e Python, além de cinco exercícios especiais que liberam skins exclusivas. Os acessórios e o progresso são salvos por conta neste aparelho. A tela de login também exibe a identidade da Codexa.
 
+## Versão 1.3.32
 
+Antes do login e do cadastro, uma abertura mostra uma explosão de cores que forma o Bitinho e uma apresentação curta em três passos (`intro.js` e `intro.css`). Ela aparece uma vez a cada abertura do app, para quem ainda não entrou na conta.
 
+## Versão 1.3.33
 
+Na abertura, o Bitinho entra com um pulo, segue o dedo com os olhos, reage aos toques e solta faíscas coloridas. Também é possível deslizar para trocar de tela.
+
+## Versão 1.3.34
+
+A explosão de partículas deu lugar a um splash: o Bitinho cai no centro, gira, pulsa, revela o nome e uma onda roxa toma a tela antes da apresentação. Um toque pula o splash.
+
+## Versão 1.3.35
+
+A abertura agora aparece sempre que o app é aberto, inclusive com a conta já conectada. Com movimento reduzido ativo, o splash só esmaece.
+
+## Versão 1.3.36
+
+A logo da Codexa aparece no rodapé do splash.

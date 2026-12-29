@@ -36,7 +36,7 @@ module.exports = async function revisar(req, res) {
     var codigo = String(entrada.codigo || '');
     var exercicio = String(entrada.exercicio || '').slice(0, 180);
     var objetivo = String(entrada.objetivo || '').slice(0, 500);
-    if (['html', 'python'].indexOf(linguagem) < 0) return responder(res, 400, { erro: 'Linguagem não disponível para revisão.' });
+    if (['html', 'pascal', 'python'].indexOf(linguagem) < 0) return responder(res, 400, { erro: 'Linguagem não disponível para revisão.' });
     if (!codigo.trim() || codigo.length > 8000) return responder(res, 400, { erro: 'Envie uma tentativa de até 8 mil caracteres.' });
 
     var cotaResposta = await fetch(url + '/rest/v1/rpc/consume_ai_review_quota', {
